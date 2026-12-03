@@ -1,0 +1,42 @@
+name: PTY experiment
+
+on:
+  push:
+    branches:
+      - chrmarti/pty-experiment
+
+permissions:
+  contents: read
+
+jobs:
+  pty:
+    name: node-pty ${{ matrix.pty }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pty: ['1.2.0-beta.19', '1.0.0']
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-node@v5
+      with:
+        node-version: '22.x'
+    - name: Disable containerd image store
+      run: |
+        echo '{"features": {"containerd-snapshotter": false}}' | sudo tee /etc/docker/daemon.json > /dev/null
+        sudo systemctl restart docker
+    - name: Install
+      run: yarn install --frozen-lockfile
+    - name: Use node-pty ${{ matrix.pty }}
+      if: matrix.pty != '1.2.0-beta.19'
+      run: yarn add node-pty@${{ matrix.pty }}
+    - name: Package
+      run: yarn package
+    - name: Run terminal tests
+      continue-on-error: true
+      run: yarn test-matrix --forbid-only src/test/cli.exec.buildKit.1.test.ts --grep terminal
+      env:
+        CI: true
+    - name: Segfaults
+      run: sudo dmesg | grep -iE 'segfault|general protection|trap' | tail -20 || true
