@@ -1,7 +1,7 @@
 import { assert } from 'chai';
 import * as yaml from 'js-yaml';
 import * as path from 'path';
-import { getBuildInfoForService } from '../spec-node/dockerCompose';
+import { getBuildInfoForService, getProjectName } from '../spec-node/dockerCompose';
 
 const testComposeFile = path.join('somepath', 'docker-compose.yml');
 
@@ -96,4 +96,33 @@ build:
     });
 
 
+});
+
+describe('docker-compose - getProjectName', () => {
+
+    it('Reads the project name from a merge key', async () => {
+        const composeFile = path.join('somepath', 'docker-compose.yml');
+        const params = {
+            cliHost: {
+                platform: process.platform,
+                path,
+                cwd: 'somepath',
+                env: {},
+                readFile: async (filePath: string) => {
+                    if (filePath === composeFile) {
+                        return Buffer.from(`
+x-common: &common
+  name: devcontainer
+<<: *common
+services: {}
+`);
+                    }
+                    throw Object.assign(new Error(`File not found: ${filePath}`), { code: 'ENOENT' });
+                },
+            },
+            dockerComposeCLI: async () => ({ version: '2.30.0' }),
+        } as any;
+        const projectName = await getProjectName(params, { configFolderPath: 'otherpath' } as any, [composeFile], { name: 'devcontainer' });
+        assert.strictEqual(projectName, 'devcontainer');
+    });
 });
