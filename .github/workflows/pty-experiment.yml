@@ -27,16 +27,75 @@ jobs:
         echo '{"features": {"containerd-snapshotter": false}}' | sudo tee /etc/docker/daemon.json > /dev/null
         sudo systemctl restart docker
     - name: Install
-      run: yarn install --frozen-lockfile
+      run: |
+        yarn install --frozen-lockfile
+        sudo apt-get install -y strace > /dev/null
     - name: Use node-pty ${{ matrix.pty }}
       if: matrix.pty != '1.2.0-beta.19'
       run: yarn add node-pty@${{ matrix.pty }}
     - name: Package
       run: yarn package
-    - name: Run terminal tests
+    - name: Write scripts
+      run: |
+        mkdir -p /tmp/diag
+        cat > /tmp/diag/direct.js <<'EOF'
+        const pty = require(process.cwd() + '/node_modules/node-pty');
+        const id = process.argv[2];
+        const cases = [
+          ['docker', ['exec', '-i', '-t', id, '[', '-t', '1', ']']],
+          ['docker', ['exec', '-i', '-t', id, 'true']],
+          ['docker', ['exec', '-i', '-t', id, 'sh', '-c', 'exit 0']],
+          ['docker', ['exec', '-i', '-t', id, 'sh', '-c', 'exit 3']],
+          ['/bin/sh', ['-c', 'exit 0']],
+        ];
+        (async () => {
+          for (const [cmd, args] of cases) {
+            for (let i = 0; i < 3; i++) {
+              const r = await new Promise(res => { const p = pty.spawn(cmd, args, { cols: 80, rows: 24, env: process.env }); p.onData(() => {}); p.onExit(res); });
+              console.log('direct', cmd, args.slice(4).join(' '), JSON.stringify(r));
+            }
+          }
+        })();
+        EOF
+        cat > /tmp/diag/outer.js <<'EOF'
+        const pty = require(process.cwd() + '/node_modules/node-pty');
+        const p = pty.spawn('/bin/sh', ['-c', process.argv[2]], { cols: 80, rows: 24, env: process.env });
+        let out = '';
+        p.onData(d => out += d);
+        p.onExit(e => { console.log(out.replace(/\r/g, '')); console.log('outer onExit', JSON.stringify(e)); });
+        EOF
+    - name: Up
+      run: |
+        CID=$(node devcontainer.js up --workspace-folder src/test/configs/image | tail -1 | jq -r .containerId)
+        echo "CID=$CID" | tee -a $GITHUB_ENV
+    - name: Signal dispositions in node-pty child
+      if: always()
       continue-on-error: true
-      run: yarn test-matrix --forbid-only src/test/cli.exec.buildKit.1.test.ts --grep terminal
-      env:
-        CI: true
+      run: |
+        node /tmp/diag/outer.js 'grep -E "^Sig(Blk|Ign|Cgt)" /proc/self/status'
+        echo '--- for comparison, plain child:'
+        grep -E "^Sig(Blk|Ign|Cgt)" /proc/self/status
+    - name: Direct node-pty docker exec
+      if: always()
+      continue-on-error: true
+      run: node /tmp/diag/direct.js "$CID"
+    - name: CLI exec nested in node-pty (x3)
+      if: always()
+      continue-on-error: true
+      run: |
+        for i in 1 2 3; do node /tmp/diag/outer.js 'node devcontainer.js exec --workspace-folder src/test/configs/image [ -t 1 ]; echo EXIT=$?' | grep -E 'EXIT=|outer onExit'; done
+    - name: CLI exec nested in script (x3)
+      if: always()
+      continue-on-error: true
+      run: |
+        for i in 1 2 3; do script -qec 'node devcontainer.js exec --workspace-folder src/test/configs/image [ -t 1 ]; echo EXIT=$?' /dev/null | grep -E 'EXIT='; done
+    - name: CLI exec nested in node-pty with strace
+      if: always()
+      continue-on-error: true
+      run: |
+        node /tmp/diag/outer.js 'strace -f -tt -o /tmp/diag/st.txt -e trace=wait4,waitid,execve,exit_group,kill,tgkill node devcontainer.js exec --workspace-folder src/test/configs/image [ -t 1 ]; echo EXIT=$?' | grep -E 'EXIT=|outer onExit'
+        echo '--- execve of docker exec / waits / signals:'
+        grep -nE 'execve\(.*docker.*"exec"|wait4|waitid|ECHILD|SIGCHLD|SIGSEGV|\+\+\+ (exited|killed)' /tmp/diag/st.txt | grep -vE 'rt_sigaction' | tail -120
     - name: Segfaults
+      if: always()
       run: sudo dmesg | grep -iE 'segfault|general protection|trap' | tail -20 || true
