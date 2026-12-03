@@ -5,14 +5,8 @@ Notable changes.
 ## December 2026
 
 ### [0.92.0]
-- Require Node.js 22, since Node.js 20 is end-of-life. (https://github.com/devcontainers/cli/pull/1365)
-- Pass numeric `exec` arguments on verbatim instead of converting them to numbers (e.g., `1.0` to `1`). (https://github.com/devcontainers/cli/pull/1365)
-- Dependency updates: (https://github.com/devcontainers/cli/pull/1365)
-  - Bump tar from 7.5.21 to 8.1.0 for security fixes.
-  - Bump proxy-agent from 6.5.0 to 8.0.3, which updates basic-ftp to 6.2.6.
-  - Bump follow-redirects from 1.16.1 to 1.16.3.
-  - Bump yargs from 17.7.2 to 18.2.0, chalk from 5.6.2 to 6.0.1 and js-yaml from 4.3.2 to 5.5.0.
-  - Bump semver to 7.8.6, shell-quote to 1.12.0 and vscode-uri to 3.2.0.
+- Require Node.js 22. (https://github.com/devcontainers/cli/pull/1365)
+- Dependency updates. (https://github.com/devcontainers/cli/pull/1365)
 
 ## November 2026
 
