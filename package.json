@@ -50,7 +50,6 @@
 		"ThirdPartyNotices.txt",
 		"devcontainer.js",
 		"dist/spec-node/devContainersSpecCLI.js",
-		"dist/spec-node/quickjs.wasm",
 		"package.json",
 		"scripts/updateUID.Dockerfile"
 	],

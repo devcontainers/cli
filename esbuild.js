@@ -17,22 +17,17 @@ const watch = process.argv.indexOf('--watch') !== -1;
 	const plugin = {
 		name: 'patch up',
 		setup(build) {
-			// pac-proxy-agent resolves quickjs.wasm in its package folder, which is not part of the bundle. Load it from next to the bundle instead (copied in onEnd).
+			// pac-proxy-agent reads quickjs.wasm from its package folder, which is not part of the bundle. Inline it instead.
 			build.onLoad({ filter: /node_modules[\/\\]pac-proxy-agent[\/\\]dist[\/\\]index\.js$/ }, async (args) => {
 				const text = await fs.promises.readFile(args.path, 'utf8');
-				const wasmUrl = `new URL(import.meta.resolve('quickjs-wasi/quickjs.wasm'))`;
-				if (!text.includes(wasmUrl)) {
+				const wasmRead = `readFile(new URL(import.meta.resolve('quickjs-wasi/quickjs.wasm')))`;
+				if (!text.includes(wasmRead)) {
 					throw new Error(`Could not patch quickjs.wasm loading in ${args.path}.`);
 				}
 				return {
-					contents: text.replace(wasmUrl, `require('path').join(__dirname, 'quickjs.wasm')`),
+					contents: `import quickjsWasmBinary from 'quickjs-wasi/quickjs.wasm';\n${text.replace(wasmRead, 'Promise.resolve(quickjsWasmBinary)')}`,
 					loader: 'js',
 				};
-			});
-			build.onEnd(async result => {
-				if (!result.errors.length) {
-					await fs.promises.copyFile(require.resolve('quickjs-wasi/quickjs.wasm'), path.join(__dirname, 'dist', 'spec-node', 'quickjs.wasm'));
-				}
 			});
 			build.onLoad({ filter: /node_modules[\/\\]vm2[\/\\]lib[\/\\]vm.js$/ }, async (args) => {
 				const text = await fs.promises.readFile(args.path, 'utf8');
@@ -73,6 +68,9 @@ const watch = process.argv.indexOf('--watch') !== -1;
 		mainFields: ['module', 'main'],
 		outdir: 'dist',
 		plugins: [plugin],
+		loader: {
+			'.wasm': 'binary',
+		},
 		// The bundle is CommonJS, map import.meta of bundled ES modules to the bundle file.
 		define: {
 			'import.meta.url': '__importMetaUrl',
