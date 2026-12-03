@@ -7,7 +7,6 @@
 const esbuild = require('esbuild');
 const fs = require('fs');
 const path = require('path');
-const uri = require('vscode-uri');
 
 const minify = process.argv.indexOf('--production') !== -1;
 const watch = process.argv.indexOf('--watch') !== -1;
@@ -18,16 +17,22 @@ const watch = process.argv.indexOf('--watch') !== -1;
 	const plugin = {
 		name: 'patch up',
 		setup(build) {
-			build.onLoad({ filter: /node_modules[\/\\]yargs[\/\\]lib[\/\\]platform-shims[\/\\]esm\.mjs$/ }, async (args) => {
-				let text = await fs.promises.readFile(args.path, 'utf8');
-				let fileUri = uri.URI.file(args.path);
-				fileUri = fileUri.with({
-					path: path.posix.join('/C:', fileUri.path)
-				});
+			// pac-proxy-agent resolves quickjs.wasm in its package folder, which is not part of the bundle. Load it from next to the bundle instead (copied in onEnd).
+			build.onLoad({ filter: /node_modules[\/\\]pac-proxy-agent[\/\\]dist[\/\\]index\.js$/ }, async (args) => {
+				const text = await fs.promises.readFile(args.path, 'utf8');
+				const wasmUrl = `new URL(import.meta.resolve('quickjs-wasi/quickjs.wasm'))`;
+				if (!text.includes(wasmUrl)) {
+					throw new Error(`Could not patch quickjs.wasm loading in ${args.path}.`);
+				}
 				return {
-					contents: text.replace(/import\.meta\.url/g, `'${fileUri.toString()}'`),
+					contents: text.replace(wasmUrl, `require('path').join(__dirname, 'quickjs.wasm')`),
 					loader: 'js',
 				};
+			});
+			build.onEnd(async result => {
+				if (!result.errors.length) {
+					await fs.promises.copyFile(require.resolve('quickjs-wasi/quickjs.wasm'), path.join(__dirname, 'dist', 'spec-node', 'quickjs.wasm'));
+				}
 			});
 			build.onLoad({ filter: /node_modules[\/\\]vm2[\/\\]lib[\/\\]vm.js$/ }, async (args) => {
 				const text = await fs.promises.readFile(args.path, 'utf8');
@@ -68,12 +73,19 @@ const watch = process.argv.indexOf('--watch') !== -1;
 		mainFields: ['module', 'main'],
 		outdir: 'dist',
 		plugins: [plugin],
+		// The bundle is CommonJS, map import.meta of bundled ES modules to the bundle file.
+		define: {
+			'import.meta.url': '__importMetaUrl',
+			'import.meta.resolve': '__importMetaResolve',
+		},
 		banner: {
 			js: `
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+const __importMetaUrl = require('url').pathToFileURL(__filename).href;
+const __importMetaResolve = (specifier) => require('url').pathToFileURL(require.resolve(specifier)).href;
 `.trimStart()
 		},
 		entryPoints: [
