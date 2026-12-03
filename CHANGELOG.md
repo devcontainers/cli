@@ -6,6 +6,7 @@ Notable changes.
 
 ### [0.92.0]
 - Require Node.js 22, since Node.js 20 is end-of-life. (https://github.com/devcontainers/cli/pull/1365)
+- Pass numeric `exec` arguments on verbatim instead of converting them to numbers (e.g., `1.0` to `1`). (https://github.com/devcontainers/cli/pull/1365)
 - Dependency updates: (https://github.com/devcontainers/cli/pull/1365)
   - Bump tar from 7.5.21 to 8.1.0 for security fixes.
   - Bump proxy-agent from 6.5.0 to 8.0.3, which updates basic-ftp to 6.2.6.

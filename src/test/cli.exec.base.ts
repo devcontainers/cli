@@ -37,6 +37,12 @@ export function describeTests1({ text, options }: BuildKitOption) {
 					assert.equal(res.signal, undefined);
 					assert.strictEqual(res.stdout.toString(), 'hi\n');
 				});
+				it('should pass along numeric arguments verbatim', async () => {
+					const res = await shellBufferExec(`${cli} exec --workspace-folder ${testFolder} echo 1.0 007 0x10`);
+					assert.strictEqual(res.code, 0);
+					assert.equal(res.signal, undefined);
+					assert.strictEqual(res.stdout.toString(), '1.0 007 0x10\n');
+				});
 				it('should not run in a terminal', async () => {
 					const res = await shellBufferExec(`${cli} exec --workspace-folder ${testFolder} [ ! -t 1 ]`);
 					assert.strictEqual(res.code, 0);

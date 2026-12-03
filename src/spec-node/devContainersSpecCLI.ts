@@ -64,6 +64,8 @@ const mountRegex = /^type=(bind|volume),source=([^,]+),target=([^,]+)(?:,externa
 			// Disable this to allow `--no-cache` on the `build` command to align with `docker build` syntax
 			'boolean-negation': false,
 			'halt-at-non-option': restArgs,
+			// Pass `exec` arguments on verbatim (e.g., `1.0` instead of the number 1).
+			'parse-positional-numbers': !restArgs,
 		})
 		.scriptName('devcontainer')
 		.version(version)
