@@ -2,6 +2,12 @@
 
 Notable changes.
 
+## December 2026
+
+### [0.92.0]
+- Require Node.js 22. (https://github.com/devcontainers/cli/pull/1365)
+- Dependency updates. (https://github.com/devcontainers/cli/pull/1365)
+
 ## November 2026
 
 ### [0.91.0]

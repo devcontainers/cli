@@ -24,6 +24,13 @@ import { randomUUID } from 'crypto';
 const projectLabel = 'com.docker.compose.project';
 const serviceLabel = 'com.docker.compose.service';
 
+// js-yaml 5 loads YAML 1.2 without merge keys (`<<`) by default, Compose supports them.
+const composeYamlSchema = yaml.CORE_SCHEMA.withTags(yaml.mergeTag);
+
+function loadComposeYaml(text: string): any {
+	return yaml.load(text, { schema: composeYamlSchema });
+}
+
 export async function openDockerComposeDevContainer(params: DockerResolverParameters, workspace: Workspace, config: SubstitutedConfig<DevContainerFromDockerComposeConfig>, idLabels: string[], additionalFeatures: Record<string, string | boolean | Record<string, string | boolean>>): Promise<ResolverResult> {
 	const { common, dockerCLI, dockerComposeCLI } = params;
 	const { cliHost, env, output } = common;
@@ -591,7 +598,7 @@ export async function readDockerComposeConfig(params: DockerCLIParameters, compo
 			}, ...composeGlobalArgs, 'config');
 			const stdoutStr = stdout.toString();
 			params.output.write(stdoutStr);
-			return yaml.load(stdoutStr) || {} as any;
+			return loadComposeYaml(stdoutStr) || {};
 		} catch (err) {
 			if (!Buffer.isBuffer(err?.stderr) || err?.stderr.toString().indexOf('UnicodeEncodeError') === -1) {
 				throw err;
@@ -608,7 +615,7 @@ export async function readDockerComposeConfig(params: DockerCLIParameters, compo
 						},
 					}, LogLevel.Info),
 				}, ...composeGlobalArgs, 'config');
-				return yaml.load(cmdOutput.replace(terminalEscapeSequences, '')) || {} as any;
+				return loadComposeYaml(cmdOutput.replace(terminalEscapeSequences, '')) || {};
 			}
 			const { stdout } = await dockerComposeCLI({
 				...params,
@@ -620,7 +627,7 @@ export async function readDockerComposeConfig(params: DockerCLIParameters, compo
 			}, ...composeGlobalArgs, 'config');
 			const stdoutStr = stdout.toString();
 			params.output.write(stdoutStr);
-			return yaml.load(stdoutStr) || {} as any;
+			return loadComposeYaml(stdoutStr) || {};
 		}
 	} catch (err) {
 		throw err instanceof ContainerError ? err : new ContainerError({ description: 'An error occurred retrieving the Docker Compose configuration.', originalError: err, data: { fileWithError: composeFiles[0] } });
@@ -663,7 +670,7 @@ export async function getProjectName(params: DockerCLIParameters | DockerResolve
 		// Check if 'devcontainer' is from a compose file or just the default.
 		for (let i = composeFiles.length - 1; i >= 0; i--) {
 			try {
-				const fragment = yaml.load((await cliHost.readFile(composeFiles[i])).toString()) || {} as any;
+				const fragment = loadComposeYaml((await cliHost.readFile(composeFiles[i])).toString()) || {};
 				if (fragment.name) {
 					// Use composeConfig.name ('devcontainer') because fragment.name could include environment variables.
 					return toProjectName(composeConfig.name, newProjectName);

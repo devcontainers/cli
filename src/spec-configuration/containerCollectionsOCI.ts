@@ -583,7 +583,7 @@ export async function getBlob(params: CommonParams, url: string, ociCacheDir: st
 				file: tempTarballPath,
 				cwd: destCachePath,
 				filter: (tPath, stat) => {
-					const entryType = 'type' in stat ? stat.type : (stat.isFile() ? 'File' : stat.isDirectory() ? 'Directory' : 'Other');
+					const entryType = stat.type;
 					output.write(`Testing '${tPath}'(${entryType})`, LogLevel.Trace);
 					const cleanedPath = tPath
 						.replace(/\\/g, '/')
@@ -594,7 +594,7 @@ export async function getBlob(params: CommonParams, url: string, ociCacheDir: st
 						return false; // Skip
 					}
 
-					const isFile = 'type' in stat ? stat.type === 'File' : stat.isFile();
+					const isFile = stat.type === 'File';
 					if (isFile) {
 						files.push(tPath);
 					}
