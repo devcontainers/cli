@@ -6,7 +6,6 @@
 
 const esbuild = require('esbuild');
 const fs = require('fs');
-const path = require('path');
 
 const minify = process.argv.indexOf('--production') !== -1;
 const watch = process.argv.indexOf('--watch') !== -1;
@@ -26,32 +25,6 @@ const watch = process.argv.indexOf('--watch') !== -1;
 				}
 				return {
 					contents: `import quickjsWasmBinary from 'quickjs-wasi/quickjs.wasm';\n${text.replace(wasmRead, 'Promise.resolve(quickjsWasmBinary)')}`,
-					loader: 'js',
-				};
-			});
-			build.onLoad({ filter: /node_modules[\/\\]vm2[\/\\]lib[\/\\]vm.js$/ }, async (args) => {
-				const text = await fs.promises.readFile(args.path, 'utf8');
-				const regex = /fs\.readFileSync\(`\$\{__dirname\}\/([^`]+)`, 'utf8'\)/g;
-				const files = await [...new Set(text.matchAll(regex))]
-					.reduce(async (prevP, m) => {
-						const text = (await fs.promises.readFile(path.join(path.dirname(args.path), m[1]), 'utf8'));
-						const prev = await prevP;
-						prev[m[1]] = text;
-						return prev;
-					}, Promise.resolve({}));
-				const contents = text.replace(regex, (_sub, file) => {
-					return `\`${files[file].replace(/[`$]/g, '\\$&')}\``;
-				});
-				return {
-					contents,
-					loader: 'js',
-				};
-			});
-			// Work around https://github.com/TooTallNate/node-pac-proxy-agent/issues/21.
-			build.onLoad({ filter: /node_modules[\/\\]ftp[\/\\]lib[\/\\]connection.js$/ }, async (args) => {
-				const text = await fs.promises.readFile(args.path, 'utf8');
-				return {
-					contents: text.replace(/\bnew Buffer\(/g, 'Buffer.from('),
 					loader: 'js',
 				};
 			});
