@@ -6,11 +6,11 @@
 export type OCIAuthLookupKind = 'image' | 'feature' | 'template';
 
 // Why OCI auth hardening would block a token realm, checked in this order:
-// - httpRealm: The realm does not use HTTPS.
-// - differentPort: The realm is on the registry's hostname, but on a different port.
-// - parentDomain: The realm is on a parent domain of the registry's hostname (e.g., registry.example.com and example.com).
-// - differentHost: The realm is on any other host.
-export type OCIAuthLookupBlockedReason = 'httpRealm' | 'differentPort' | 'parentDomain' | 'differentHost';
+// - httpRealm: The realm does not use HTTPS (only allowed on the registry's own localhost authority).
+// - differentHost: The realm is neither on the registry's hostname (any port) nor on a parent domain of it below
+//   its public suffix (e.g., registry.example.com and example.com, but not github.io for foo.github.io), and no
+//   cross-origin auth host mapping allows it.
+export type OCIAuthLookupBlockedReason = 'httpRealm' | 'differentHost';
 
 export interface OCIAuthDiagnostics {
 	authLookupWouldBeBlocked: boolean;

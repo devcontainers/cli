@@ -1,6 +1,8 @@
 import * as os from 'os';
 import * as path from 'path';
+import { isIP } from 'net';
 import * as jsonc from 'jsonc-parser';
+import { getDomain } from 'tldts';
 
 import { runCommandNoPty, plainExec } from '../spec-common/commonUtils';
 import { requestResolveHeaders, requestResolveHeadersNoRedirects } from '../spec-utils/httpRequest';
@@ -92,13 +94,36 @@ function isAllowedSameAuthorityRealm(registryUrl: URL, realmUrl: URL) {
 		|| realmUrl.protocol === 'http:' && realmUrl.hostname.toLowerCase() === 'localhost';
 }
 
-function isAllowedTokenServiceRealmForPolicy(realmUrl: URL, registryUrl: URL, crossOriginAuthHosts: Map<string, Set<string>>): boolean {
-	if (isAllowedSameAuthorityRealm(registryUrl, realmUrl)) {
-		return true;
-	}
+function isIPLiteral(hostname: string) {
+	return isIP(hostname.replace(/^\[(.*)\]$/, '$1')) !== 0;
+}
 
-	return realmUrl.protocol === 'https:'
-		&& isConfiguredCrossOriginAuthHost(registryUrl, realmUrl, crossOriginAuthHosts);
+// The realm hostname must be a parent domain of the registry hostname within the registry's registrable domain
+// (its public suffix plus one label by the Public Suffix List, including private entries like github.io).
+function isRegistrableParentDomain(registryHostname: string, realmHostname: string) {
+	if (!registryHostname.endsWith(`.${realmHostname}`) || isIPLiteral(registryHostname) || isIPLiteral(realmHostname)) {
+		return false;
+	}
+	const registrableDomain = getDomain(registryHostname, { allowPrivateDomains: true, extractHostname: false });
+	return !!registrableDomain
+		&& (realmHostname === registrableDomain || realmHostname.endsWith(`.${registrableDomain}`));
+}
+
+function getAuthLookupBlockedReasonForPolicy(registryUrl: URL, realmUrl: URL, crossOriginAuthHosts: Map<string, Set<string>>): OCIAuthLookupBlockedReason | undefined {
+	if (isAllowedSameAuthorityRealm(registryUrl, realmUrl)) {
+		return undefined;
+	}
+	if (realmUrl.protocol !== 'https:') {
+		return 'httpRealm';
+	}
+	const registryHostname = registryUrl.hostname.toLowerCase();
+	const realmHostname = realmUrl.hostname.toLowerCase();
+	if (realmHostname === registryHostname
+		|| isRegistrableParentDomain(registryHostname, realmHostname)
+		|| isConfiguredCrossOriginAuthHost(registryUrl, realmUrl, crossOriginAuthHosts)) {
+		return undefined;
+	}
+	return 'differentHost';
 }
 
 export function isOCIRegistryOrigin(url: URL, ociRef: OCIRef | OCICollectionRef) {
@@ -113,14 +138,10 @@ export function isOCIRegistryOrigin(url: URL, ociRef: OCIRef | OCICollectionRef)
 		&& dockerHubRegistryHosts.has(registryUrl.host.toLowerCase());
 }
 
-// Pin registry-directed token requests to the registry authority or an explicitly trusted auth host.
+// Pin registry-directed token requests to the registry's hostname, a parent domain below its public suffix or an explicitly trusted auth host.
 export function isAllowedTokenServiceRealm(realm: string, registryUrl: string, configuredEntries: readonly string[] = []): boolean {
 	try {
-		return isAllowedTokenServiceRealmForPolicy(
-			new URL(realm),
-			new URL(registryUrl),
-			parseCrossOriginAuthHosts([...builtInCrossOriginAuthHosts, ...configuredEntries])
-		);
+		return !getAuthLookupBlockedReason(new URL(registryUrl), new URL(realm), configuredEntries);
 	} catch {
 		return false;
 	}
@@ -133,19 +154,13 @@ function recordOCIAuthDiagnostic(params: CommonParams, key: 'registryRedirectWou
 	}
 }
 
-export function getAuthLookupBlockedReason(registryUrl: URL, realmUrl: URL): OCIAuthLookupBlockedReason {
-	if (realmUrl.protocol !== 'https:') {
-		return 'httpRealm';
-	}
-	const registryHostname = registryUrl.hostname.toLowerCase();
-	const realmHostname = realmUrl.hostname.toLowerCase();
-	if (realmHostname === registryHostname) {
-		return 'differentPort';
-	}
-	if (registryHostname.endsWith(`.${realmHostname}`)) {
-		return 'parentDomain';
-	}
-	return 'differentHost';
+// Returns why OCI auth hardening blocks the token realm, or undefined if it allows it.
+export function getAuthLookupBlockedReason(registryUrl: URL, realmUrl: URL, configuredEntries: readonly string[] = []): OCIAuthLookupBlockedReason | undefined {
+	return getAuthLookupBlockedReasonForPolicy(
+		registryUrl,
+		realmUrl,
+		parseCrossOriginAuthHosts([...builtInCrossOriginAuthHosts, ...configuredEntries])
+	);
 }
 
 function addSortedUnique<T extends string>(values: T[], value: T) {
@@ -157,10 +172,9 @@ function addSortedUnique<T extends string>(values: T[], value: T) {
 	return true;
 }
 
-function recordAuthLookupWouldBeBlocked(params: CommonParams, registryUrl: URL, realmUrl: URL) {
+function recordAuthLookupWouldBeBlocked(params: CommonParams, registryUrl: URL, realmUrl: URL, reason: OCIAuthLookupBlockedReason) {
 	const diagnostics = params.ociAuthDiagnostics;
 	const kind = params.ociAuthLookupKind;
-	const reason = getAuthLookupBlockedReason(registryUrl, realmUrl);
 	diagnostics.authLookupWouldBeBlocked = true;
 	const newKind = addSortedUnique(diagnostics.authLookupBlockedKinds, kind);
 	const newReason = addSortedUnique(diagnostics.authLookupBlockedReasons, reason);
@@ -276,12 +290,12 @@ export async function requestEnsureAuthenticated(params: CommonParams, httpOptio
 			try {
 				realmUrl = new URL(realmGroup[1]);
 				const crossOriginAuthHosts = parseCrossOriginAuthHosts([...builtInCrossOriginAuthHosts, ...(params.allowedCrossOriginAuthHosts || [])]);
-				const authLookupWouldBeBlocked = !isAllowedTokenServiceRealmForPolicy(realmUrl, registryUrl, crossOriginAuthHosts);
-				if (authLookupWouldBeBlocked) {
-					recordAuthLookupWouldBeBlocked(params, registryUrl, realmUrl);
+				const blockedReason = getAuthLookupBlockedReasonForPolicy(registryUrl, realmUrl, crossOriginAuthHosts);
+				if (blockedReason) {
+					recordAuthLookupWouldBeBlocked(params, registryUrl, realmUrl, blockedReason);
 					if (params.ociAuthHardening) {
 						delete cachedAuthHeader[ociRef.registry];
-						const allowHint = realmUrl.protocol === 'https:'
+						const allowHint = blockedReason === 'differentHost'
 							? ` Use '--allow-cross-origin-auth-host ${registryUrl.host}=${realmUrl.host}' to trust this registry-to-auth-host mapping.`
 							: '';
 						output.write(`[httpOci] ERR: Registry '${registryUrl.host}' requested authentication from untrusted realm '${realmGroup[1]}'.${allowHint}`, LogLevel.Error);

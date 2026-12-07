@@ -12,7 +12,7 @@ function requiredEnvironmentVariable(name: string) {
 }
 
 const registry = requiredEnvironmentVariable('TEST_REGISTRY');
-const tokenPort = requiredEnvironmentVariable('TEST_TOKEN_PORT');
+const allowedCrossOriginAuthHost = process.env.TEST_ALLOWED_CROSS_ORIGIN_AUTH_HOST;
 const ociRef: OCICollectionRef = {
 	scheme: 'http',
 	registry,
@@ -24,7 +24,7 @@ const ociRef: OCICollectionRef = {
 
 requestEnsureAuthenticated({
 	...createTestCommonParams(nullLog, {}),
-	allowedCrossOriginAuthHosts: [`${registry}=localhost:${tokenPort}`],
+	allowedCrossOriginAuthHosts: allowedCrossOriginAuthHost ? [allowedCrossOriginAuthHost] : [],
 	ociAuthHardening: true,
 }, {
 	type: 'GET',

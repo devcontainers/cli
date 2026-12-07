@@ -56,10 +56,25 @@ describe('OCI registry authentication', () => {
 			{ realm: 'https://REGISTRY.EXAMPLE/token', registryUrl: 'https://registry.example/v2/', expected: true },
 			{ realm: 'https://registry.example/token', registryUrl: 'https://registry.example:443/v2/', expected: true },
 			{ realm: 'https://registry.example:8443/token', registryUrl: 'https://registry.example:8443/v2/', expected: true },
-			{ realm: 'https://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: false },
+			{ realm: 'https://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: true },
+			{ realm: 'https://registry.example/token', registryUrl: 'https://registry.example:5050/v2/', expected: true },
+			{ realm: 'https://localhost:5001/token', registryUrl: 'http://localhost:5000/v2/', expected: true },
+			{ realm: 'https://127.0.0.1:5001/token', registryUrl: 'https://127.0.0.1:5000/v2/', expected: true },
+			{ realm: 'https://127.0.0.2/token', registryUrl: 'https://127.0.0.1/v2/', expected: false },
 			{ realm: 'http://registry.example/token', registryUrl: 'https://registry.example/v2/', expected: false },
+			{ realm: 'http://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: false },
 			{ realm: 'http://localhost:5000/token', registryUrl: 'https://localhost:5000/v2/', expected: true },
 			{ realm: 'http://localhost:5001/token', registryUrl: 'https://localhost:5000/v2/', expected: false },
+			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://registry.gitlab.example/v2/', expected: true },
+			{ realm: 'https://GITLAB.EXAMPLE:8443/jwt/auth', registryUrl: 'https://registry.gitlab.example:5050/v2/', expected: true },
+			{ realm: 'https://example.com/token', registryUrl: 'https://a.registry.example.com/v2/', expected: true },
+			{ realm: 'https://registry.example.com/token', registryUrl: 'https://a.registry.example.com/v2/', expected: true },
+			{ realm: 'https://example.co.uk/token', registryUrl: 'https://registry.example.co.uk/v2/', expected: true },
+			{ realm: 'https://foo.github.io/token', registryUrl: 'https://registry.foo.github.io/v2/', expected: true },
+			{ realm: 'http://gitlab.example/jwt/auth', registryUrl: 'https://registry.gitlab.example/v2/', expected: false },
+			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://notgitlab.example/v2/', expected: false },
+			{ realm: 'https://auth.registry.example/token', registryUrl: 'https://registry.example/v2/', expected: false },
+			{ realm: 'https://auth.example.com/token', registryUrl: 'https://registry.example.com/v2/', expected: false },
 			{ realm: 'not-a-url', registryUrl: 'https://registry.example/v2/', expected: false },
 			{ realm: '/token', registryUrl: 'https://registry.example/v2/', expected: false },
 			{ realm: 'https://auth.docker.io/token', registryUrl: 'https://registry-1.docker.io/v2/', expected: true },
@@ -93,16 +108,45 @@ describe('OCI registry authentication', () => {
 		});
 	});
 
+	describe('public suffix parent domains', () => {
+		const cases = [
+			{ realm: 'https://com/token', registryUrl: 'https://registry.example.com/v2/' },
+			{ realm: 'https://co.uk/token', registryUrl: 'https://registry.example.co.uk/v2/' },
+			{ realm: 'https://example/token', registryUrl: 'https://registry.gitlab.example/v2/' },
+			{ realm: 'https://github.io/token', registryUrl: 'https://foo.github.io/v2/' },
+			{ realm: 'https://github.io/token', registryUrl: 'https://registry.foo.github.io/v2/' },
+			{ realm: 'https://blogspot.com/token', registryUrl: 'https://foo.blogspot.com/v2/' },
+			{ realm: 'https://foo.kawasaki.jp/token', registryUrl: 'https://registry.foo.kawasaki.jp/v2/' },
+		];
+
+		for (const { realm, registryUrl } of cases) {
+			it(`rejects '${realm}' for '${registryUrl}' as 'differentHost'`, () => {
+				assert.isFalse(isAllowedTokenServiceRealm(realm, registryUrl));
+				assert.equal(getAuthLookupBlockedReason(new URL(registryUrl), new URL(realm)), 'differentHost');
+			});
+		}
+
+		it('allows a public suffix with an explicitly configured mapping', () => {
+			assert.isTrue(isAllowedTokenServiceRealm('https://github.io/token', 'https://foo.github.io/v2/', ['foo.github.io=github.io']));
+		});
+	});
+
 	describe('getAuthLookupBlockedReason', () => {
 		const cases = [
 			{ realm: 'http://registry.example/token', registryUrl: 'https://registry.example/v2/', expected: 'httpRealm' },
+			{ realm: 'http://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: 'httpRealm' },
+			{ realm: 'http://gitlab.example/jwt/auth', registryUrl: 'https://registry.gitlab.example/v2/', expected: 'httpRealm' },
 			{ realm: 'http://auth.example/token', registryUrl: 'https://registry.example/v2/', expected: 'httpRealm' },
-			{ realm: 'https://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: 'differentPort' },
-			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://gitlab.example:5050/v2/', expected: 'differentPort' },
-			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://registry.gitlab.example/v2/', expected: 'parentDomain' },
+			{ realm: 'https://registry.example/token', registryUrl: 'https://registry.example/v2/', expected: undefined },
+			{ realm: 'https://registry.example:8443/token', registryUrl: 'https://registry.example/v2/', expected: undefined },
+			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://gitlab.example:5050/v2/', expected: undefined },
+			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://registry.gitlab.example/v2/', expected: undefined },
+			{ realm: 'https://auth.docker.io/token', registryUrl: 'https://registry-1.docker.io/v2/', expected: undefined },
 			{ realm: 'https://gitlab.example/jwt/auth', registryUrl: 'https://notgitlab.example/v2/', expected: 'differentHost' },
 			{ realm: 'https://docker-auth.example/auth', registryUrl: 'https://docker.example/v2/', expected: 'differentHost' },
 			{ realm: 'https://registry.example.attacker.example/token', registryUrl: 'https://registry.example/v2/', expected: 'differentHost' },
+			{ realm: 'https://0.1/token', registryUrl: 'https://10.0.0.1/v2/', expected: 'differentHost' },
+			{ realm: 'https://[::2]/token', registryUrl: 'https://[::1]/v2/', expected: 'differentHost' },
 		];
 
 		for (const { realm, registryUrl, expected } of cases) {
@@ -110,6 +154,10 @@ describe('OCI registry authentication', () => {
 				assert.equal(getAuthLookupBlockedReason(new URL(registryUrl), new URL(realm)), expected);
 			});
 		}
+
+		it('allows a configured cross-origin auth host', () => {
+			assert.isUndefined(getAuthLookupBlockedReason(new URL('https://registry.example/v2/'), new URL('https://auth.example/token'), ['registry.example=auth.example']));
+		});
 	});
 
 	describe('parseCrossOriginAuthHosts', () => {
@@ -322,7 +370,7 @@ describe('OCI registry authentication', () => {
 			}
 			const registryPort = (registryServer.address() as AddressInfo).port;
 			const realm = request.url?.startsWith('/v2/test/image/')
-				? 'https://127.0.0.1:1/token'
+				? 'https://localhost:1/token'
 				: `http://localhost:${registryPort}/token`;
 			response.writeHead(401, {
 				'WWW-Authenticate': `Bearer realm="${realm}",service="registry.example",scope="repository:test:pull"`,
@@ -359,7 +407,7 @@ describe('OCI registry authentication', () => {
 			assert.deepEqual(params.ociAuthDiagnostics, {
 				authLookupWouldBeBlocked: true,
 				authLookupBlockedKinds: ['feature', 'image'],
-				authLookupBlockedReasons: ['differentPort', 'httpRealm'],
+				authLookupBlockedReasons: ['differentHost', 'httpRealm'],
 				registryRedirectWouldPreventCredentialForwarding: false,
 				authServerRedirect: false,
 			});
@@ -554,87 +602,92 @@ describe('OCI registry authentication', () => {
 		}
 	});
 
-	it('forwards a refresh token to an explicitly configured auth host', async () => {
-		const token = 'registry-token';
-		const refreshToken = 'registry-refresh-token';
-		const bearerScheme = 'Bearer';
-		let tokenRequests = 0;
-		const tokenServer = https.createServer(await getLocalhostCertificate(), async (request, response) => {
-			tokenRequests++;
-			try {
-				const chunks: Buffer[] = [];
-				for await (const chunk of request) {
-					chunks.push(chunk as Buffer);
+	for (const { title, registryHost, allowCrossOriginAuthHost } of [
+		{ title: 'an explicitly configured auth host', registryHost: '127.0.0.1', allowCrossOriginAuthHost: true },
+		{ title: 'an auth host on another port of the registry host', registryHost: 'localhost', allowCrossOriginAuthHost: false },
+	]) {
+		it(`forwards a refresh token to ${title}`, async () => {
+			const token = 'registry-token';
+			const refreshToken = 'registry-refresh-token';
+			const bearerScheme = 'Bearer';
+			let tokenRequests = 0;
+			const tokenServer = https.createServer(await getLocalhostCertificate(), async (request, response) => {
+				tokenRequests++;
+				try {
+					const chunks: Buffer[] = [];
+					for await (const chunk of request) {
+						chunks.push(chunk as Buffer);
+					}
+					const body = new URLSearchParams(Buffer.concat(chunks).toString());
+					assert.equal(request.method, 'POST');
+					assert.equal(body.get('refresh_token'), refreshToken);
+					response.end(JSON.stringify({ token }));
+				} catch (err) {
+					response.destroy(err as Error);
 				}
-				const body = new URLSearchParams(Buffer.concat(chunks).toString());
-				assert.equal(request.method, 'POST');
-				assert.equal(body.get('refresh_token'), refreshToken);
-				response.end(JSON.stringify({ token }));
-			} catch (err) {
-				response.destroy(err as Error);
-			}
-		});
-		const tokenPort = await listen(tokenServer);
+			});
+			const tokenPort = await listen(tokenServer);
 
-		let registryRequests = 0;
-		const registryServer = http.createServer((request, response) => {
-			registryRequests++;
-			if (request.headers.authorization === `${bearerScheme} ${token}`) {
-				response.writeHead(200);
+			let registryRequests = 0;
+			const registryServer = http.createServer((request, response) => {
+				registryRequests++;
+				if (request.headers.authorization === `${bearerScheme} ${token}`) {
+					response.writeHead(200);
+					response.end();
+					return;
+				}
+				response.writeHead(401, {
+					'WWW-Authenticate': `${bearerScheme} realm="https://localhost:${tokenPort}/token",service="registry.example",scope="repository:test:pull"`,
+				});
 				response.end();
-				return;
+			});
+			const registryPort = await listen(registryServer);
+			const registry = `${registryHost}:${registryPort}`;
+			const dockerConfig = await mkdtemp(join(tmpdir(), 'devcontainers-oci-auth-'));
+			await writeFile(join(dockerConfig, 'config.json'), JSON.stringify({
+				auths: {
+					[registry]: {
+						auth: '',
+						identitytoken: refreshToken,
+					},
+				},
+			}));
+
+			try {
+				const { stdout } = await execFileAsync(process.execPath, [
+					'-r',
+					'ts-node/register',
+					join(__dirname, 'httpOCIRegistryRefreshTokenClient.ts'),
+				], {
+					cwd: join(__dirname, '..', '..'),
+					encoding: 'utf8',
+					env: {
+						...process.env,
+						DOCKER_CONFIG: dockerConfig,
+						NODE_EXTRA_CA_CERTS: certificatePath,
+						TEST_REGISTRY: registry,
+						TEST_ALLOWED_CROSS_ORIGIN_AUTH_HOST: allowCrossOriginAuthHost ? `${registry}=localhost:${tokenPort}` : '',
+						TS_NODE_PROJECT: join(__dirname, 'tsconfig.json'),
+					},
+				});
+				const result = JSON.parse(stdout);
+
+				assert.equal(result.statusCode, 200);
+				assert.equal(registryRequests, 2);
+				assert.equal(tokenRequests, 1);
+				assert.deepEqual(result.ociAuthDiagnostics, {
+					authLookupWouldBeBlocked: false,
+					authLookupBlockedKinds: [],
+					authLookupBlockedReasons: [],
+					registryRedirectWouldPreventCredentialForwarding: false,
+					authServerRedirect: false,
+				});
+			} finally {
+				await rm(dockerConfig, { recursive: true });
+				await Promise.all([close(registryServer), close(tokenServer)]);
 			}
-			response.writeHead(401, {
-				'WWW-Authenticate': `${bearerScheme} realm="https://localhost:${tokenPort}/token",service="registry.example",scope="repository:test:pull"`,
-			});
-			response.end();
 		});
-		const registryPort = await listen(registryServer);
-		const registry = `localhost:${registryPort}`;
-		const dockerConfig = await mkdtemp(join(tmpdir(), 'devcontainers-oci-auth-'));
-		await writeFile(join(dockerConfig, 'config.json'), JSON.stringify({
-			auths: {
-				[registry]: {
-					auth: '',
-					identitytoken: refreshToken,
-				},
-			},
-		}));
-
-		try {
-			const { stdout } = await execFileAsync(process.execPath, [
-				'-r',
-				'ts-node/register',
-				join(__dirname, 'httpOCIRegistryRefreshTokenClient.ts'),
-			], {
-				cwd: join(__dirname, '..', '..'),
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					DOCKER_CONFIG: dockerConfig,
-					NODE_EXTRA_CA_CERTS: certificatePath,
-					TEST_REGISTRY: registry,
-					TEST_TOKEN_PORT: `${tokenPort}`,
-					TS_NODE_PROJECT: join(__dirname, 'tsconfig.json'),
-				},
-			});
-			const result = JSON.parse(stdout);
-
-			assert.equal(result.statusCode, 200);
-			assert.equal(registryRequests, 2);
-			assert.equal(tokenRequests, 1);
-			assert.deepEqual(result.ociAuthDiagnostics, {
-				authLookupWouldBeBlocked: false,
-				authLookupBlockedKinds: [],
-				authLookupBlockedReasons: [],
-				registryRedirectWouldPreventCredentialForwarding: false,
-				authServerRedirect: false,
-			});
-		} finally {
-			await rm(dockerConfig, { recursive: true });
-			await Promise.all([close(registryServer), close(tokenServer)]);
-		}
-	});
+	}
 
 	it('does not follow redirects from a bearer token realm', async () => {
 		let redirectTargetRequests = 0;

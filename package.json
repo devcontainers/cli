@@ -99,6 +99,7 @@
 		"stream-to-pull-stream": "^1.7.3",
 		"tar": "^8.1.0",
 		"text-table": "^0.2.0",
+		"tldts": "^7.6.4",
 		"vscode-uri": "^3.2.0",
 		"yargs": "^18.2.0"
 	},
