@@ -1,0 +1,151 @@
+{
+	"build Dockerfile": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","umask"],
+		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/extra-cache","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
+	"build Dockerfile with BuildKit": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","umask"],
+		["exec","docker","buildx","build","--platform","linux/amd64,linux/arm64","--load","--cache-to","type=registry,ref=ghcr.io/example/cache:new","--build-arg","BUILDKIT_INLINE_CACHE=1","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","image-a","-t","image-b","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/extra-cache","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
+	"build Dockerfile with BuildKit output": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","docker","buildx","build","--output","type=oci,dest=/tmp/image.tar","--build-arg","BUILDKIT_INLINE_CACHE=1","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--no-cache","--pull","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
+	"build Dockerfile with BuildKit push": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","umask"],
+		["exec","docker","buildx","build","--push","--cache-to","type=inline","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
+	"build Dockerfile with Feature": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","docker","build","-t","dev_container_feature_content_temp","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.buildContent","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>"],
+		["exec","umask"],
+		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","--build-arg","_DEV_CONTAINERS_IMAGE_USER=root","--build-arg","_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp","<root>/workspace"]
+	],
+	"build Dockerfile with Feature and BuildKit": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","umask"],
+		["exec","docker","buildx","build","--load","--build-arg","BUILDKIT_INLINE_CACHE=1","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-context","dev_containers_feature_content_source=<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","--build-arg","_DEV_CONTAINERS_IMAGE_USER=root","--build-arg","_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp","<root>/workspace"]
+	],
+	"build Dockerfile with Feature and BuildKit on Podman": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","getenforce"],
+		["exec","docker","info","-f","{{.Host.Security.SELinuxEnabled}}"],
+		["exec","umask"],
+		["exec","docker","buildx","build","--load","--build-arg","BUILDKIT_INLINE_CACHE=1","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-context","dev_containers_feature_content_source=<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","--build-arg","_DEV_CONTAINERS_IMAGE_USER=root","--build-arg","_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp","--security-opt","label=disable","<root>/workspace"]
+	],
+	"build Dockerfile with TTY": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["pty","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace/.devcontainer"]
+	],
+	"build Dockerfile without cache": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--no-cache","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
+	"dockerUtils queries": [
+		["exec","docker","inspect","--type","container","c1"],
+		["exec","docker","inspect","--type","image","image"],
+		["exec","docker","ps","-q"],
+		["exec","docker","ps","-q","-a","--filter","label=a=b","--filter","label=c=d"],
+		["exec","docker","rm","-f","c1"],
+		["exec","docker","events","--format","{{json .}}","--filter","container=c1","--filter","event=destroy"],
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["exec","docker","buildx","version"],
+		["exec","docker","version","--format","{{.Server.Version}}"],
+		["exec","docker","version"],
+		["exec","docker","-v"]
+	],
+	"dockerUtils with --docker-arg prefix": [
+		["exec","docker","--context","remote","ps","-q","-a","--filter","label=a=b"],
+		["exec","docker","--context","remote","inspect","--type","image","image"],
+		["exec","docker","--context","remote","rm","-f","c1"]
+	],
+	"exec": [
+		["exec","docker","exec","-i","-u","vscode","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
+		["exec","docker","exec","-i","c1","id"],
+		["pty","docker","exec","-i","-t","-u","root","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
+		["exec","docker","exec","-i","-u","root","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""]
+	],
+	"extend image": [
+		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
+		["exec","docker","build","--no-cache","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","vsc-workspace-<hash>-features","--label","a=b","<root>/persisted/empty-folder"]
+	],
+	"extend image with BuildKit": [
+		["exec","docker","inspect","--type","image","image-a"],
+		["exec","docker","buildx","build","--platform","linux/arm64","--load","--cache-to","type=local,dest=/tmp/cache","--build-arg","BUILDKIT_INLINE_CACHE=1","--cache-from","ghcr.io/example/extra-cache","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=image-a","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","image-a","-t","image-b","<root>/persisted/empty-folder"]
+	],
+	"extend image with BuildKit output": [
+		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
+		["exec","docker","buildx","build","--output","type=docker","--build-arg","BUILDKIT_INLINE_CACHE=1","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","vsc-workspace-<hash>-features","<root>/persisted/empty-folder"]
+	],
+	"extend image with BuildKit push": [
+		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
+		["pty","docker","buildx","build","--push","--build-arg","BUILDKIT_INLINE_CACHE=1","--no-cache","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","vsc-workspace-<hash>-features","<root>/persisted/empty-folder"]
+	],
+	"extend image with Feature": [
+		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
+		["exec","docker","build","-t","dev_container_feature_content_temp","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.buildContent","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>"],
+		["exec","docker","build","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu","--build-arg","_DEV_CONTAINERS_IMAGE_USER=root","--build-arg","_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","vsc-workspace-<hash>-features","<root>/persisted/empty-folder"]
+	],
+	"extend image with Feature and BuildKit": [
+		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
+		["exec","docker","buildx","build","--load","--build-arg","BUILDKIT_INLINE_CACHE=1","--build-context","dev_containers_feature_content_source=<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu","--build-arg","_DEV_CONTAINERS_IMAGE_USER=root","--build-arg","_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp","--target","dev_containers_target_stage","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile.extended","-t","vsc-workspace-<hash>-features","<root>/persisted/empty-folder"]
+	],
+	"pull image": [
+		["exec","docker","inspect","--type","image","Not A Valid Image"],
+		["pty","docker","pull","Not A Valid Image"],
+		["exec","docker","inspect","--type","image","Not A Valid Image"]
+	],
+	"run Docker": [
+		["exec","docker","events","--format","{{json .}}","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","--mount","type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached","--mount","type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig","--mount","type=volume,src=cache-volume,dst=/volume","--mount","type=bind,source=/host/data,target=/data","--mount","type=bind,src=/host/cache,dst=/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--network=host","-u","runuser","--init","--privileged","--cap-add","SYS_PTRACE","--security-opt","seccomp=unconfined","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Docker with GPU detection and image command": [
+		["exec","docker","info","-f","{{.Runtimes.nvidia}}"],
+		["exec","docker","events","--format","{{json .}}","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","--mount","type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached","--mount","type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig","--mount","type=volume,src=cache-volume,dst=/volume","--mount","type=bind,source=/host/data,target=/data","--mount","type=bind,src=/host/cache,dst=/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--gpus","all","--init","--privileged","--cap-add","SYS_PTRACE","--security-opt","seccomp=unconfined","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-","/docker-entrypoint.sh","bash","-l"]
+	],
+	"run Podman": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","--mount","type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached","--mount","type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig","--mount","type=volume,src=cache-volume,dst=/volume","--mount","type=bind,source=/host/data,target=/data","--mount","type=bind,src=/host/cache,dst=/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--security-opt","label=disable","--userns=keep-id","--cpus","2","--init","--privileged","--cap-add","SYS_PTRACE","--security-opt","seccomp=unconfined","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with ID mapping": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","--mount","type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached","--mount","type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig","--mount","type=volume,src=cache-volume,dst=/volume","--mount","type=bind,source=/host/data,target=/data","--mount","type=bind,src=/host/cache,dst=/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--security-opt","label=disable","--uidmap=0:1:1000","--init","--privileged","--cap-add","SYS_PTRACE","--security-opt","seccomp=unconfined","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run WSLc": [
+		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
+		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","cache-volume:/volume","-v","/host/data:/data","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--cpus","2","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"start existing container": [
+		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
+		["exec","docker","inspect","--type","container","c1"],
+		["exec","docker","start","c1"],
+		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
+		["exec","docker","inspect","--type","container","c1"],
+		["exec","docker","inspect","--type","container","c1"],
+		["exec","docker","exec","-i","-u","root","-e","VSCODE_REMOTE_CONTAINERS_SESSION=session","c1","/bin/sh"]
+	],
+	"stop container with disallowed Feature": [
+		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
+		["exec","docker","inspect","--type","container","c1"],
+		["exec","docker","stop","-t","0","c1"]
+	],
+	"tag image": [
+		["exec","docker","inspect","--type","image","image-a"],
+		["exec","docker","tag","image-a","image-a"],
+		["exec","docker","tag","image-a","image-b"]
+	],
+	"tag image with TTY": [
+		["exec","docker","inspect","--type","image","image-a"],
+		["pty","docker","tag","image-a","image-a"]
+	],
+	"update UID": [
+		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/updateUID.Dockerfile-0.0.0","-t","vsc-workspace-<hash>-uid","--platform","linux/arm64/v8","--build-arg","BASE_IMAGE=vsc-project-image","--build-arg","REMOTE_USER=vscode","--build-arg","NEW_UID=1000","--build-arg","NEW_GID=1001","--build-arg","IMAGE_USER=root","<root>/persisted/empty-folder"]
+	],
+	"update UID on Podman with TTY": [
+		["pty","docker","build","-f","<root>/tmp/devcontainercli-user/updateUID.Dockerfile-0.0.0","-t","vsc-workspace-<hash>-uid","--platform","linux/arm64/v8","--build-arg","BASE_IMAGE=localhost/vsc-project-image","--build-arg","REMOTE_USER=vscode","--build-arg","NEW_UID=1000","--build-arg","NEW_GID=1001","--build-arg","IMAGE_USER=root","<root>/persisted/empty-folder"]
+	]
+}
