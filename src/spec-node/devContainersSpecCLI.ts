@@ -64,6 +64,8 @@ const mountRegex = /^type=(bind|volume),source=([^,]+),target=([^,]+)(?:,externa
 			// Disable this to allow `--no-cache` on the `build` command to align with `docker build` syntax
 			'boolean-negation': false,
 			'halt-at-non-option': restArgs,
+			// Pass `exec` arguments on verbatim (e.g., `1.0` instead of the number 1).
+			'parse-positional-numbers': !restArgs,
 		})
 		.scriptName('devcontainer')
 		.version(version)
@@ -361,8 +363,9 @@ async function doProvision(options: ProvisionOptions, providedIdLabels: string[]
 	const dispose = async () => {
 		await Promise.all(disposables.map(d => d()));
 	};
+	const ociAuthDiagnostics = options.ociAuthDiagnostics || createOCIAuthDiagnostics();
 	try {
-		const result = await launch(options, providedIdLabels, disposables);
+		const result = await launch({ ...options, ociAuthDiagnostics }, providedIdLabels, disposables);
 		return {
 			outcome: 'success' as 'success',
 			dispose,
@@ -385,6 +388,7 @@ async function doProvision(options: ProvisionOptions, providedIdLabels: string[]
 			disallowedFeatureId: err.data.disallowedFeatureId,
 			didStopContainer: err.data.didStopContainer,
 			learnMoreUrl: err.data.learnMoreUrl,
+			ociAuthDiagnostics,
 			dispose,
 		};
 	}
@@ -1284,6 +1288,7 @@ async function outdated({
 			allowedCrossOriginAuthHosts,
 			ociAuthHardening,
 			ociAuthDiagnostics: createOCIAuthDiagnostics(),
+			ociAuthLookupKind: 'feature' as 'feature',
 		};
 
 		const outdated = await loadVersionInfo(params, configs.config.config);

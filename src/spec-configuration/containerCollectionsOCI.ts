@@ -8,7 +8,7 @@ import { Log, LogLevel } from '../spec-utils/log';
 import { isLocalFile, mkdirpLocal, readLocalFile, writeLocalFile } from '../spec-utils/pfs';
 import { requestEnsureAuthenticated } from './httpOCIRegistry';
 import { GoARCH, GoOS, PlatformInfo } from '../spec-common/commonUtils';
-import { OCIAuthDiagnostics } from '../spec-common/ociAuth';
+import { OCIAuthDiagnostics, OCIAuthLookupKind } from '../spec-common/ociAuth';
 
 export const DEVCONTAINER_MANIFEST_MEDIATYPE = 'application/vnd.devcontainers';
 export const DEVCONTAINER_TAR_LAYER_MEDIATYPE = 'application/vnd.devcontainers.layer.v1+tar';
@@ -22,6 +22,7 @@ export interface CommonParams {
 	allowedCrossOriginAuthHosts?: string[];
 	ociAuthHardening?: boolean;
 	ociAuthDiagnostics: OCIAuthDiagnostics;
+	ociAuthLookupKind: OCIAuthLookupKind;
 }
 
 // Represents the unique OCI identifier for a Feature or Template.
@@ -582,7 +583,7 @@ export async function getBlob(params: CommonParams, url: string, ociCacheDir: st
 				file: tempTarballPath,
 				cwd: destCachePath,
 				filter: (tPath, stat) => {
-					const entryType = 'type' in stat ? stat.type : (stat.isFile() ? 'File' : stat.isDirectory() ? 'Directory' : 'Other');
+					const entryType = stat.type;
 					output.write(`Testing '${tPath}'(${entryType})`, LogLevel.Trace);
 					const cleanedPath = tPath
 						.replace(/\\/g, '/')
@@ -593,7 +594,7 @@ export async function getBlob(params: CommonParams, url: string, ociCacheDir: st
 						return false; // Skip
 					}
 
-					const isFile = 'type' in stat ? stat.type === 'File' : stat.isFile();
+					const isFile = stat.type === 'File';
 					if (isFile) {
 						files.push(tPath);
 					}

@@ -12,7 +12,8 @@ permissions:
 jobs:
   test-docker-v29:
     name: Docker v29.0.0 Compatibility
-    runs-on: ubuntu-latest
+    # Docker 29.0.0 has no package for Ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     
     steps:
@@ -20,7 +21,7 @@ jobs:
     
     - uses: actions/setup-node@v5
       with:
-        node-version: '20.x'
+        node-version: '22.x'
     
     - name: Install Docker v29.0.0
       run: |

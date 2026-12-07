@@ -2,6 +2,18 @@
 
 Notable changes.
 
+## December 2026
+
+### [0.92.0]
+- Require Node.js 22. (https://github.com/devcontainers/cli/pull/1365)
+- Dependency updates. (https://github.com/devcontainers/cli/pull/1365)
+
+## November 2026
+
+### [0.91.0]
+- Add `--docker-arg` option for global Docker CLI arguments. (https://github.com/devcontainers/cli/pull/1304)
+- Report the lookup kinds and reasons for blocked OCI authentication lookups in diagnostics, and include the diagnostics in failed `up` results. (https://github.com/devcontainers/cli/pull/1361)
+
 ## October 2026
 
 ### [0.90.0]
