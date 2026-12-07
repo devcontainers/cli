@@ -19,7 +19,7 @@
 	},
 	"scripts": {
 		"compile": "npm-run-all clean-dist compile-dev compile-types",
-		"watch": "npm-run-all clean-dist compile-types compile-watch",
+		"watch": "npm-run-all clean-dist --parallel compile-types-watch compile-watch",
 		"package": "npm-run-all clean-dist compile-prod compile-types store-packagejson patch-packagejson npm-pack restore-packagejson",
 		"store-packagejson": "copyfiles package.json build-tmp/",
 		"patch-packagejson": "node build/patch-packagejson.js",
@@ -30,6 +30,7 @@
 		"compile-dev": "node esbuild.js",
 		"compile-watch": "node esbuild.js --watch",
 		"compile-types": "tsc -p build/tsconfig.dockerCLITypes.json",
+		"compile-types-watch": "tsc -p build/tsconfig.dockerCLITypes.json --watch --preserveWatchOutput",
 		"tsc-b": "tsc -b",
 		"tsc-b-w": "tsc -b -w",
 		"precommit": "node build/hygiene.js",
