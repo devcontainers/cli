@@ -320,10 +320,13 @@ type OptionValue<Option, Name> = Option extends readonly [Name, infer Value exte
 /** A `command option` key, e.g. `run --init`. */
 export type DockerOptionKey = { [Command in DockerCommand]: `${Command} ${DockerOptionName<Command>}` }[DockerCommand];
 
-/** A `command`, `command option` or `command option value` key, e.g. `buildx build`, `run --init` or `run -a STDOUT`. */
+/** A `command`, `command option` or `command option value` key, e.g. `buildx build`, `run --init` or `run -a STDOUT`. Values only for fixed values. */
 export type DockerUsageKey = DockerCommand | DockerOptionKey | { [Command in DockerCommand]: OptionValueKey<Command, DockerOptionName<Command>> }[DockerCommand];
 
-type OptionValueKey<Command extends DockerCommand, Name extends DockerOptionName<Command>> = Name extends unknown ? `${Command} ${Name} ${DockerOptionValue<Command, Name>}` : never;
+type OptionValueKey<Command extends DockerCommand, Name extends DockerOptionName<Command>> = Name extends unknown ? `${Command} ${Name} ${FixedValue<DockerOptionValue<Command, Name>>}` : never;
+
+// The literal values, without `string` and template literal types like `label=${string}`, which have values from the configuration.
+type FixedValue<Value extends string> = Value extends unknown ? {} extends Record<Value, unknown> ? never : Value : never;
 
 // Checks the keys, so a typo is a type error.
 type Keys<Valid extends string, Key extends Valid> = Key;
@@ -360,9 +363,9 @@ export type DockerCondition = 'podman' | 'notPodman' | 'wslc' | 'notWslc' | 'lin
 
 /**
  * The commands, options and values the CLI only sends in some environments, by `DockerUsageKey`, with the conditions that
- * must all hold. The conditions of a key's command and option apply too, e.g. `run --security-opt label=disable` is only
- * sent to Podman on Linux and, from `run --security-opt`, not to WSL containers (see `DockerConditionsOf`). Keys not
- * listed are sent in any environment. Whether the CLI sends something also depends on the configuration.
+ * must all hold. The conditions of a key's command and option apply too, e.g. `events --format json` is only sent to
+ * Podman and, from `events`, not to WSL containers (see `DockerConditionsOf`). Keys not listed are sent in any
+ * environment. Whether the CLI sends something also depends on the configuration.
  *
  * A tool can leave out what its environment doesn't support, e.g. for a Docker CLI without BuildKit and GPUs:
  * ```ts
@@ -387,7 +390,6 @@ export type DockerConditions = Conditions<{
 	'run --privileged': 'notWslc';
 	'run --cap-add': 'notWslc';
 	'run --security-opt': 'notWslc';
-	'run --security-opt label=disable': 'podman' | 'linux';
 	/** WSL containers are polled with `docker ps` instead. */
 	'events': 'notWslc';
 	'events --format {{json .}}': 'notPodman';
@@ -397,7 +399,7 @@ export type DockerConditions = Conditions<{
 
 type Conditions<T extends { readonly [Key in keyof T]: Key extends DockerUsageKey ? DockerCondition : never }> = T;
 
-/** The conditions of a key including those of its command and option, e.g. `podman | linux | notWslc` for `run --security-opt label=disable`. */
+/** The conditions of a key including those of its command and option, e.g. `podman | notWslc` for `events --format json`. */
 export type DockerConditionsOf<Key extends string> = { [Listed in keyof DockerConditions]: Key extends Listed | `${Listed} ${string}` ? DockerConditions[Listed] : never }[keyof DockerConditions];
 
 /** A container of `docker inspect --type container`, as far as the CLI reads it. */

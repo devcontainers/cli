@@ -72,7 +72,6 @@ const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<Do
 	'run --privileged': { notWslc: true },
 	'run --cap-add': { notWslc: true },
 	'run --security-opt': { notWslc: true },
-	'run --security-opt label=disable': { podman: true, linux: true },
 	'events': { notWslc: true },
 	'events --format {{json .}}': { notPodman: true },
 	'events --format json': { podman: true },

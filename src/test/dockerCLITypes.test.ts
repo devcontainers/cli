@@ -74,7 +74,7 @@ describe('Docker CLI types', () => {
 	});
 
 	it('list when the CLI sends a command, option or value', () => {
-		const ofValue: Equal<DockerConditionsOf<'run --security-opt label=disable'>, 'podman' | 'linux' | 'notWslc'> = true;
+		const ofValue: Equal<DockerConditionsOf<'events --format json'>, 'podman' | 'notWslc'> = true;
 		const ofCommand: Equal<DockerConditionsOf<'buildx build --load'>, 'buildkit'> = true;
 		const always: Equal<DockerConditionsOf<'run -p'>, never> = true;
 		const sent: [Sent<'run --init'>, Sent<'run -v'>, Sent<'events --format {{json .}}'>, Sent<'events --format json'>] = [true, false, true, false];
@@ -83,7 +83,10 @@ describe('Docker CLI types', () => {
 		const buildxOptions: Equal<SentOptionName<'buildx build'>, never> = true;
 		// @ts-expect-error The keys are checked, `docker run` has no `--usrns` option.
 		const typo: DockerUsageKey = 'run --usrns';
-		assert.deepStrictEqual([ofValue, ofCommand, always, sent, runOptions, buildxOptions, typo], [true, true, true, [true, false, true, false], true, true, 'run --usrns']);
+		// @ts-expect-error Only fixed values have keys, the configuration can pass any `--security-opt` value.
+		const configured: DockerUsageKey = 'run --security-opt label=disable';
+		const fixed: DockerUsageKey[] = ['run -a STDOUT', 'events --filter event=start'];
+		assert.deepStrictEqual([ofValue, ofCommand, always, sent, runOptions, buildxOptions, typo, configured, fixed.length], [true, true, true, [true, false, true, false], true, true, 'run --usrns', 'run --security-opt label=disable', 2]);
 	});
 
 	it('accept readonly output of a producer', () => {
