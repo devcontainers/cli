@@ -15,12 +15,15 @@
  * - Each command's options are documented in a table like `DockerRunOptions`, with Docker's spelling of the names and
  *   the values' types (`true` for flags). Fixed values are literal types, values from the configuration are `string`.
  * - The CLI passes options as a list of tuples in order, e.g. `DockerRunOption`: `[name]` for a flag and `[name, value]`
- *   for an option with a value. The value is a separate argument, unless the table says it is passed as `name=value`.
- *   Since the options are tuples rather than object properties, a name not listed is a type error also when the list
- *   is built in a variable.
+ *   for an option with a value. The value is a separate argument, except for the options in `DockerJoinedOption`, which
+ *   are passed as `name=value`. Since the options are tuples rather than object properties, a name not listed is a type
+ *   error also when the list is built in a variable.
+ * - `DockerConditions` lists the commands, options and values the CLI only sends in some environments, e.g. only to
+ *   Podman or only with BuildKit.
  * - Arguments from the user's configuration, like `runArgs`, are `UserArgs` and not checked. They are passed between
  *   `options` and `optionsAfterUserArgs`, so they can override the former and the latter override them.
  * - Global arguments from `--docker-arg` are passed before the command.
+ * - The output types (`ContainerDetails`, `ImageDetails`, `DockerEvent`) have the fields the CLI reads, as `readonly`.
  * - Not covered yet: Docker Compose (`docker compose ...` or `docker-compose ...`), which only Compose configurations use.
  *
  * @packageDocumentation
@@ -60,7 +63,7 @@ export interface DockerInfoInvocation {
 export interface DockerInfoOptions {
 	/**
 	 * - `{{.Runtimes.nvidia}}`: GPUs are supported when the output includes `nvidia-container-runtime`.
-	 * - `{{.Host.Security.SELinuxEnabled}}` (Podman only): SELinux is enabled when the output is `true`.
+	 * - `{{.Host.Security.SELinuxEnabled}}`: SELinux is enabled when the output is `true`.
 	 */
 	'-f': '{{.Runtimes.nvidia}}' | '{{.Host.Security.SELinuxEnabled}}';
 }
@@ -115,7 +118,7 @@ export interface DockerBuildxBuildInvocation {
 export interface DockerBuildxBuildOptions extends DockerBuildOptions {
 	/** `name=folder`, the content of the Features. */
 	'--build-context': string;
-	/** Podman with SELinux. */
+	/** Disables SELinux labels, so the build can read the build context of the Features. */
 	'--security-opt': 'label=disable';
 	'--output': string;
 	'--cache-to': string;
@@ -137,10 +140,9 @@ export interface DockerRunInvocation {
 	readonly args?: readonly string[];
 }
 
+/** The options of `docker run`. See `DockerJoinedOption` and `DockerConditions` for how and when the CLI passes them. */
 export interface DockerRunOptions {
-	/** Passed as `--sig-proxy=false`. Not used with WSL containers. */
 	'--sig-proxy': 'false';
-	/** Not used with WSL containers. */
 	'-a': 'STDOUT' | 'STDERR';
 	'-p': string;
 	'--mount': string;
@@ -151,16 +153,12 @@ export interface DockerRunOptions {
 	/** `NAME=value`. */
 	'-e': string;
 	'-u': string;
-	/** Passed as `--userns=keep-id`. Podman only. */
 	'--userns': 'keep-id';
 	'--gpus': 'all';
-	/** Not used with WSL containers. */
 	'--init': true;
-	/** Not used with WSL containers. */
 	'--privileged': true;
-	/** Not used with WSL containers. */
 	'--cap-add': string;
-	/** `label=disable` for Podman and the configuration's `securityOpt`. Not used with WSL containers. */
+	/** `label=disable` for Podman and the configuration's `securityOpt`. */
 	'--security-opt': string;
 	'--entrypoint': '/bin/sh';
 }
@@ -211,7 +209,6 @@ export interface DockerPsOptions {
 	'-q': true;
 	'-a': true;
 	'--filter': `label=${string}`;
-	/** `devcontainer features test` only. */
 	'--format': '{{.ID}}';
 }
 
@@ -224,7 +221,6 @@ export interface DockerEventsInvocation {
 }
 
 export interface DockerEventsOptions {
-	/** `json` for Podman. */
 	'--format': '{{json .}}' | 'json';
 	'--filter': `container=${string}` | 'event=start' | 'event=destroy';
 }
@@ -314,70 +310,145 @@ type InvocationOption<Invocation> = Invocation extends { readonly options?: read
  */
 export type DockerOptionName<Command extends DockerCommand> = OptionName<DockerOption<Command>>;
 
-type OptionName<Option> = Option extends readonly [infer Name, ...unknown[]] ? Name : never;
+type OptionName<Option> = Option extends readonly [infer Name extends string, ...unknown[]] ? Name : never;
 
-/** The values of an option, e.g. the `-f` templates of `docker info`. */
-export type DockerOptionValue<Command extends DockerCommand, Name extends DockerOptionName<Command>> = Extract<DockerOption<Command>, readonly [Name, string]>[1];
+/** The values of an option, e.g. the `-f` templates of `docker info`. `never` for a flag. */
+export type DockerOptionValue<Command extends DockerCommand, Name extends DockerOptionName<Command>> = OptionValue<DockerOption<Command>, Name>;
+
+type OptionValue<Option, Name> = Option extends readonly [Name, infer Value extends string] ? Value : never;
+
+/** A `command option` key, e.g. `run --init`. */
+export type DockerOptionKey = { [Command in DockerCommand]: `${Command} ${DockerOptionName<Command>}` }[DockerCommand];
+
+/** A `command`, `command option` or `command option value` key, e.g. `buildx build`, `run --init` or `run -a STDOUT`. */
+export type DockerUsageKey = DockerCommand | DockerOptionKey | { [Command in DockerCommand]: OptionValueKey<Command, DockerOptionName<Command>> }[DockerCommand];
+
+type OptionValueKey<Command extends DockerCommand, Name extends DockerOptionName<Command>> = Name extends unknown ? `${Command} ${Name} ${DockerOptionValue<Command, Name>}` : never;
+
+// Checks the keys, so a typo is a type error.
+type Keys<Valid extends string, Key extends Valid> = Key;
+
+/**
+ * The options the CLI passes as one `name=value` argument, e.g. `--sig-proxy=false`, as `command option` keys. It passes
+ * the value of any other option as a separate argument after the name. The CLI builds its arguments from the same list
+ * (checked at compile time), so the two can't differ.
+ */
+export type DockerJoinedOption = Keys<DockerOptionKey,
+	| 'run --sig-proxy'
+	| 'run --userns'
+>;
+
+/** The options of a command the CLI passes as `name=value`, e.g. `--sig-proxy` and `--userns` of `run`. */
+export type DockerJoinedOptionName<Command extends DockerCommand> = JoinedOptionName<Command, DockerOptionName<Command>>;
+
+type JoinedOptionName<Command extends DockerCommand, Name extends string> = Name extends unknown ? `${Command} ${Name}` extends DockerJoinedOption ? Name : never : never;
+
+/**
+ * A condition on the environment for the CLI to send a command, option or value:
+ * - `podman`, `notPodman`: The Docker CLI is (is not) Podman, i.e. the output of `docker -v` includes `podman`.
+ * - `wslc`, `notWslc`: The Docker CLI is (is not) WSL containers, i.e. the output of `docker -v` includes `wslc`.
+ * - `linux`: The Docker CLI runs on Linux.
+ * - `selinux`: SELinux is enabled: `getenforce` doesn't print `Disabled`, and for `label=disable` also
+ *   `docker info -f {{.Host.Security.SELinuxEnabled}}` prints `true`.
+ * - `buildkit`: BuildKit is available, i.e. `docker buildx version` succeeds. Build contexts and the SELinux check also
+ *   need BuildKit 0.8 or later.
+ * - `gpu`: GPUs are available: `--gpu-availability all`, or `detect` and the output of
+ *   `docker info -f {{.Runtimes.nvidia}}` includes `nvidia-container-runtime`.
+ * - `featuresTest`: Only `devcontainer features test`, which runs `docker` from the `PATH` rather than `--docker-path`.
+ */
+export type DockerCondition = 'podman' | 'notPodman' | 'wslc' | 'notWslc' | 'linux' | 'selinux' | 'buildkit' | 'gpu' | 'featuresTest';
+
+/**
+ * The commands, options and values the CLI only sends in some environments, by `DockerUsageKey`, with the conditions that
+ * must all hold. The conditions of a key's command and option apply too, e.g. `run --security-opt label=disable` is only
+ * sent to Podman on Linux and, from `run --security-opt`, not to WSL containers (see `DockerConditionsOf`). Keys not
+ * listed are sent in any environment. Whether the CLI sends something also depends on the configuration.
+ *
+ * A tool can leave out what its environment doesn't support, e.g. for a Docker CLI without BuildKit and GPUs:
+ * ```ts
+ * type Unsupported = 'podman' | 'wslc' | 'buildkit' | 'gpu' | 'featuresTest';
+ * type Sent<Key extends string> = [Extract<DockerConditionsOf<Key>, Unsupported>] extends [never] ? true : false;
+ * const sent: [Sent<'run --init'>, Sent<'run -v'>] = [true, false];
+ * ```
+ */
+export type DockerConditions = Conditions<{
+	/** WSL containers get `docker version` without `--format`. */
+	'version --format': 'notWslc';
+	'info -f {{.Host.Security.SELinuxEnabled}}': 'podman' | 'linux' | 'selinux' | 'buildkit';
+	'buildx build': 'buildkit';
+	'buildx build --security-opt': 'podman' | 'linux' | 'selinux';
+	'run --sig-proxy': 'notWslc';
+	'run -a': 'notWslc';
+	/** Instead of `--mount` for WSL containers. */
+	'run -v': 'wslc';
+	'run --userns': 'podman' | 'linux';
+	'run --gpus': 'gpu';
+	'run --init': 'notWslc';
+	'run --privileged': 'notWslc';
+	'run --cap-add': 'notWslc';
+	'run --security-opt': 'notWslc';
+	'run --security-opt label=disable': 'podman' | 'linux';
+	/** WSL containers are polled with `docker ps` instead. */
+	'events': 'notWslc';
+	'events --format {{json .}}': 'notPodman';
+	'events --format json': 'podman';
+	'ps --format': 'featuresTest';
+}>;
+
+type Conditions<T extends { readonly [Key in keyof T]: Key extends DockerUsageKey ? DockerCondition : never }> = T;
+
+/** The conditions of a key including those of its command and option, e.g. `podman | linux | notWslc` for `run --security-opt label=disable`. */
+export type DockerConditionsOf<Key extends string> = { [Listed in keyof DockerConditions]: Key extends Listed | `${Listed} ${string}` ? DockerConditions[Listed] : never }[keyof DockerConditions];
 
 /** A container of `docker inspect --type container`, as far as the CLI reads it. */
 export interface ContainerDetails {
-	Id: string;
-	Created: string;
-	Name: string;
-	State: {
-		Status: string;
-		StartedAt: string;
-		FinishedAt: string;
+	readonly Id: string;
+	readonly Created: string;
+	readonly State: {
+		readonly Status: string;
+		readonly StartedAt: string;
 	};
-	Config: {
-		Image: string;
-		User: string;
-		Env: string[] | null;
-		Labels: Record<string, string | undefined> | null;
+	readonly Config: {
+		readonly User: string;
+		readonly Env: readonly string[] | null;
+		readonly Labels: Readonly<Record<string, string | undefined>> | null;
 	};
-	Mounts: {
-		Type: string;
-		Name?: string;
-		Source: string;
-		Destination: string;
-	}[];
-	NetworkSettings: {
-		Ports: Record<string, {
-			HostIp: string;
-			HostPort: string;
-		}[] | null>;
+	readonly NetworkSettings: {
+		readonly Ports: Readonly<Record<string, readonly {
+			readonly HostIp: string;
+			readonly HostPort: string;
+		}[] | null>>;
 	};
 }
 
 /** An image of `docker inspect --type image`, as far as the CLI reads it. */
 export interface ImageDetails {
-	Id: string;
-	Architecture: string;
-	Variant?: string;
-	Os: string;
-	Config: {
-		User: string;
-		Env: string[] | null;
-		Labels: Record<string, string | undefined> | null;
-		Entrypoint: string[] | null;
-		Cmd: string[] | null;
+	readonly Architecture: string;
+	readonly Variant?: string;
+	readonly Os: string;
+	readonly Config: {
+		readonly User: string;
+		readonly Env: readonly string[] | null;
+		readonly Labels: Readonly<Record<string, string | undefined>> | null;
+		readonly Entrypoint: readonly string[] | null;
+		readonly Cmd: readonly string[] | null;
 	};
 }
 
 /** An event of `docker events`, as far as the CLI reads it. */
 export interface DockerEvent {
 	/** The event, e.g. `start`. Docker before v29. */
-	status?: string;
+	readonly status?: string;
 	/** The event. Podman. */
-	Status?: string;
+	readonly Status?: string;
 	/** The event. Docker v29 and later. */
-	Action?: string;
+	readonly Action?: string;
 	/** The container ID. Docker. */
-	id?: string;
+	readonly id?: string;
 	/** The container ID. Podman. */
-	ID?: string;
-	Actor?: {
+	readonly ID?: string;
+	readonly Actor?: {
 		/** The container's labels. When missing, the CLI inspects the container. */
-		Attributes?: Record<string, string | undefined>;
+		readonly Attributes?: Readonly<Record<string, string | undefined>>;
 	};
 }

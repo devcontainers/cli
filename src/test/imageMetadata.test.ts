@@ -138,8 +138,8 @@ describe('Image Metadata', function () {
 					const res = await shellExec(`${cli} build --workspace-folder ${imageTestFolder} --image-name ${imageName}${buildKitOption}`);
 					const response = JSON.parse(res.stdout);
 					assert.strictEqual(response.outcome, 'success');
-					const details = JSON.parse((await shellExec(`docker inspect ${imageName}`)).stdout)[0] as ImageDetails;
-					const baseDetails = JSON.parse((await shellExec(`docker inspect ubuntu:latest`)).stdout)[0] as ImageDetails;
+					const details = JSON.parse((await shellExec(`docker inspect ${imageName}`)).stdout)[0] as ImageDetails & { Id: string };
+					const baseDetails = JSON.parse((await shellExec(`docker inspect ubuntu:latest`)).stdout)[0] as ImageDetails & { Id: string };
 					assert.notStrictEqual(details.Id, baseDetails.Id);
 					const metadata = internalGetImageMetadata0(details, nullLog);
 					assert.strictEqual(metadata.length, 1);
@@ -152,7 +152,7 @@ describe('Image Metadata', function () {
 					const res = await shellExec(`${cli} up --workspace-folder ${imageTestFolder} --remove-existing-container${buildKitOption}`);
 					const response = JSON.parse(res.stdout);
 					assert.strictEqual(response.outcome, 'success');
-					const details = JSON.parse((await shellExec(`docker inspect ${response.containerId}`)).stdout)[0] as ContainerDetails;
+					const details = JSON.parse((await shellExec(`docker inspect ${response.containerId}`)).stdout)[0] as ContainerDetails & { Config: { Image: string } };
 					assert.strictEqual(details.Config.Image, 'ubuntu:latest');
 					const metadata = internalGetImageMetadata0(details, nullLog);
 					assert.strictEqual(metadata.length, 1);
@@ -213,7 +213,7 @@ describe('Image Metadata', function () {
 					const cliResult = await shellExec(`${cli} up --workspace-folder ${imageTestFolder}`);
 					const response = JSON.parse(cliResult.stdout);
 					assert.strictEqual(response.outcome, 'success');
-					const details = JSON.parse((await shellExec(`docker inspect ${response.containerId}`)).stdout)[0] as ContainerDetails;
+					const details = JSON.parse((await shellExec(`docker inspect ${response.containerId}`)).stdout)[0] as ContainerDetails & { Mounts: { Name?: string; Destination: string }[] };
 					const targetMount = details.Mounts.find(mount => mount.Destination === '/home/test_devcontainer_config');
 
 					assert.notEqual(targetMount?.Name?.toLowerCase(), 'undefined');
@@ -270,19 +270,15 @@ describe('Image Metadata', function () {
 		const testContainerDetails: ContainerDetails = {
 			Id: 'testId',
 			Created: '2022-10-11T08:31:30.10478055Z',
-			Name: 'testName',
 			State: {
 				Status: 'running',
 				StartedAt: '2022-10-11T08:31:30.369653009Z',
-				FinishedAt: '0001-01-01T00:00:00Z',
 			},
 			Config: {
-				Image: 'testImage',
 				User: 'testContainerUser',
 				Env: null,
 				Labels: {},
 			},
-			Mounts: [],
 			NetworkSettings: {
 				Ports: {},
 			},

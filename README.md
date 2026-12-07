@@ -155,6 +155,8 @@ type Unhandled = Exclude<DockerOptionName<'run'>, '--sig-proxy' | '-a' | '-p' /*
 const allHandled: [Unhandled] extends [never] ? true : Unhandled = true; // Fails to compile, naming any unhandled option.
 ```
 
+The types also list the options the CLI passes as `name=value` (`DockerJoinedOptionName`) and the commands, options and values it only sends in some environments, e.g. only to Podman or only with BuildKit (`DockerConditions`, `DockerConditionsOf`), so a tool can leave out what its environment doesn't support. The output types (`ContainerDetails`, `ImageDetails`, `DockerEvent`) have the fields the CLI reads, as `readonly`.
+
 The types document the current usage and are not a stable API: entries are added and changed as the CLI's usage changes.
 
 ## Build from sources

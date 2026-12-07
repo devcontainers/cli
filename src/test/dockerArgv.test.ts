@@ -20,11 +20,13 @@ import { ensureNoDisallowedFeatures } from '../spec-node/disallowedFeatures';
 import { MergedDevContainerConfig } from '../spec-node/imageMetadata';
 import { buildNamedImageAndExtend, openDockerfileDevContainer, spawnDevContainer } from '../spec-node/singleContainer';
 import { DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
-import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, ImageDetails, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
+import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
+import { ContainerDetails, DockerCondition, DockerConditions, ImageDetails } from '../spec-shutdown/dockerCLITypes';
 import { LogLevel, nullLog } from '../spec-utils/log';
 
 // Records the argv of the Docker CLI invocations of representative configurations and compares them with
 // dockerArgv.snapshot.json. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to rewrite the snapshot after an intended change.
+// Also checks the argv against DockerConditions.
 
 const snapshotPath = path.join(__dirname, 'dockerArgv.snapshot.json');
 const updateSnapshot = !!process.env.DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT;
@@ -33,7 +35,6 @@ const repoRoot = path.join(__dirname, '..', '..');
 type Responder = (cmd: string, args: string[]) => { stdout?: string; code?: number } | undefined;
 
 const imageDetails: ImageDetails = {
-	Id: 'sha256:image',
 	Architecture: 'arm64',
 	Variant: 'v8',
 	Os: 'linux',
@@ -46,16 +47,51 @@ const imageDetails: ImageDetails = {
 	},
 };
 
-function containerDetails(status: string, labels: Record<string, string>) {
+function containerDetails(status: string, labels: Record<string, string>): ContainerDetails {
 	return {
 		Id: 'c1',
 		Created: '2026-01-01T00:00:00Z',
-		Name: '/c1',
-		State: { Status: status, StartedAt: '', FinishedAt: '' },
-		Config: { Image: 'image', User: 'root', Env: null, Labels: labels },
-		Mounts: [],
+		State: { Status: status, StartedAt: '' },
+		Config: { User: 'root', Env: null, Labels: labels },
 		NetworkSettings: { Ports: {} },
 	};
+}
+
+// DockerConditions as values, checked at compile time to have the same keys and conditions.
+const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<DockerConditions[Key], true>> } = {
+	'version --format': { notWslc: true },
+	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
+	'buildx build': { buildkit: true },
+	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
+	'run --sig-proxy': { notWslc: true },
+	'run -a': { notWslc: true },
+	'run -v': { wslc: true },
+	'run --userns': { podman: true, linux: true },
+	'run --gpus': { gpu: true },
+	'run --init': { notWslc: true },
+	'run --privileged': { notWslc: true },
+	'run --cap-add': { notWslc: true },
+	'run --security-opt': { notWslc: true },
+	'run --security-opt label=disable': { podman: true, linux: true },
+	'events': { notWslc: true },
+	'events --format {{json .}}': { notPodman: true },
+	'events --format json': { podman: true },
+	'ps --format': { featuresTest: true },
+};
+
+// Whether the arguments after the Docker CLI's path include the command, option or value of a DockerConditions key.
+function sends(args: string[], key: string) {
+	const start = args.findIndex(arg => dockerCommands.has(arg));
+	const length = args[start] === 'buildx' ? 2 : 1;
+	const [option, ...value] = key.split(' ').slice(length);
+	if (args.slice(start, start + length).join(' ') !== key.split(' ').slice(0, length).join(' ')) {
+		return false;
+	}
+	const rest = args.slice(start + length);
+	const joinedValue = value.join(' ');
+	return option === undefined
+		|| !value.length && rest.some(arg => arg === option || arg.startsWith(`${option}=`))
+		|| rest.some((arg, i) => arg === `${option}=${joinedValue}` || arg === option && rest[i + 1] === joinedValue);
 }
 
 function labelRecord(labels: string[]) {
@@ -100,6 +136,9 @@ describe('Docker argv snapshot', function () {
 	let workspace: string;
 	const actual: Record<string, string[][]> = {};
 	let expected: Record<string, string[][]> = {};
+	// The conditions that hold for the parameters of the current scenario.
+	let environment = new Set<DockerCondition>();
+	const sent = new Set<keyof DockerConditions>();
 
 	before(async () => {
 		// Forward slashes keep the paths valid on Windows when joined with path.posix by the fake Linux host.
@@ -228,7 +267,7 @@ describe('Docker argv snapshot', function () {
 			skipPersistingCustomizationsFromFeatures: false,
 			ociAuthDiagnostics: createOCIAuthDiagnostics(),
 		};
-		return {
+		const params: DockerResolverParameters = {
 			common,
 			parsedAuthority: undefined,
 			dockerCLI: 'docker',
@@ -258,6 +297,17 @@ describe('Docker argv snapshot', function () {
 			targetPlatformInfo: { os: 'linux', arch: 'amd64' },
 			...overrides,
 		};
+		// The fake host runs Linux with SELinux enabled, and reports an nvidia runtime for GPU detection.
+		environment.add('linux').add('selinux')
+			.add(params.cliVariant === CLIVariant.Podman ? 'podman' : 'notPodman')
+			.add(params.cliVariant === CLIVariant.Wslc ? 'wslc' : 'notWslc');
+		if (params.buildKitVersion) {
+			environment.add('buildkit');
+		}
+		if (params.gpuAvailability !== 'none') {
+			environment.add('gpu');
+		}
+		return params;
 	}
 
 	function toCLIParams(params: DockerResolverParameters): DockerCLIParameters {
@@ -290,10 +340,22 @@ describe('Docker argv snapshot', function () {
 		if (!updateSnapshot) {
 			assert.deepStrictEqual(normalized, expected[name], `Docker argv of '${name}' changed. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to update the snapshot if intended.`);
 		}
+		for (const [, cmd, ...args] of calls) {
+			for (const key of Object.keys(conditions) as (keyof DockerConditions)[]) {
+				if (cmd === 'docker' && sends(args, key)) {
+					sent.add(key);
+					const missing = Object.keys(conditions[key]).filter(condition => !environment.has(condition as DockerCondition));
+					assert.deepStrictEqual(missing, [], `'${name}' sends '${key}' although these conditions don't hold.`);
+				}
+			}
+		}
 	}
 
 	function run(name: string, fn: () => Promise<string[][]>) {
-		it(name, async () => check(name, await fn()));
+		it(name, async () => {
+			environment = new Set();
+			check(name, await fn());
+		});
 	}
 
 	run('dockerUtils queries', async () => {
@@ -468,5 +530,10 @@ describe('Docker argv snapshot', function () {
 		const params = toCLIParams(createParams(cliHost));
 		await assert.rejects(ensureNoDisallowedFeatures(params, imageConfig({ 'ghcr.io/example/disallowed:1': {} }), {}, labels));
 		return calls;
+	});
+
+	it('sends each conditional command, option and value in some scenario', () => {
+		const featuresTestOnly = (Object.keys(conditions) as (keyof DockerConditions)[]).filter(key => 'featuresTest' in conditions[key]);
+		assert.deepStrictEqual(Object.keys(conditions).filter(key => !sent.has(key as keyof DockerConditions)), featuresTestOnly);
 	});
 });

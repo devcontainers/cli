@@ -11,7 +11,7 @@ import { Event } from '../spec-utils/event';
 import { escapeRegExCharacters } from '../spec-utils/strings';
 import { delay } from '../spec-common/async';
 import { OCIAuthDiagnostics } from '../spec-common/ociAuth';
-import { ContainerDetails as DockerContainerDetails, DockerEventsOption, DockerExecOption, DockerInvocation, DockerPsOption, ImageDetails, UserArgs } from './dockerCLITypes';
+import { ContainerDetails as DockerContainerDetails, DockerCommand, DockerEventsOption, DockerExecOption, DockerInvocation, DockerJoinedOption, DockerPsOption, ImageDetails, UserArgs } from './dockerCLITypes';
 
 export type { ImageDetails };
 
@@ -266,8 +266,11 @@ export async function dockerCLI(params: DockerCLIParameters | PartialExecParamet
 	});
 }
 
-// Options passed as `name=value` rather than as two arguments.
-const joinedValueOptions = new Set(['--sig-proxy', '--userns']);
+// Exactly the options of DockerJoinedOption: a missing or additional key is a type error.
+const joinedOptions: Readonly<Record<DockerJoinedOption, true>> = {
+	'run --sig-proxy': true,
+	'run --userns': true,
+};
 
 /** The arguments of a Docker CLI invocation, without the global arguments of `--docker-arg`. */
 export function toDockerArgs(invocation: DockerInvocation): string[] {
@@ -279,21 +282,21 @@ export function toDockerArgs(invocation: DockerInvocation): string[] {
 		case 'info':
 		case 'ps':
 		case 'events':
-			return [invocation.command, ...toOptionArgs(invocation.options)];
+			return [invocation.command, ...toOptionArgs(invocation.command, invocation.options)];
 		case 'build':
 		case 'buildx build':
-			return [...invocation.command.split(' '), ...toOptionArgs(invocation.options), ...invocation.userArgs || [], ...toOptionArgs(invocation.optionsAfterUserArgs), invocation.context];
+			return [...invocation.command.split(' '), ...toOptionArgs(invocation.command, invocation.options), ...invocation.userArgs || [], ...toOptionArgs(invocation.command, invocation.optionsAfterUserArgs), invocation.context];
 		case 'run':
-			return ['run', ...toOptionArgs(invocation.options), ...invocation.userArgs || [], ...toOptionArgs(invocation.optionsAfterUserArgs), invocation.image, ...invocation.args || []];
+			return ['run', ...toOptionArgs(invocation.command, invocation.options), ...invocation.userArgs || [], ...toOptionArgs(invocation.command, invocation.optionsAfterUserArgs), invocation.image, ...invocation.args || []];
 		case 'exec':
-			return ['exec', ...toOptionArgs(invocation.options), invocation.container, invocation.cmd, ...invocation.args || []];
+			return ['exec', ...toOptionArgs(invocation.command, invocation.options), invocation.container, invocation.cmd, ...invocation.args || []];
 		case 'inspect':
-			return ['inspect', ...toOptionArgs(invocation.options), ...invocation.names];
+			return ['inspect', ...toOptionArgs(invocation.command, invocation.options), ...invocation.names];
 		case 'start':
 			return ['start', invocation.container];
 		case 'stop':
 		case 'rm':
-			return [invocation.command, ...toOptionArgs(invocation.options), invocation.container];
+			return [invocation.command, ...toOptionArgs(invocation.command, invocation.options), invocation.container];
 		case 'tag':
 			return ['tag', invocation.source, invocation.target];
 		case 'pull':
@@ -305,12 +308,12 @@ export function toDockerArgs(invocation: DockerInvocation): string[] {
 	}
 }
 
-function toOptionArgs(options: readonly (readonly [name: string, value?: string])[] | undefined) {
+function toOptionArgs(command: DockerCommand, options: readonly (readonly [name: string, value?: string])[] | undefined) {
 	const args: string[] = [];
 	for (const [name, value] of options || []) {
 		if (value === undefined) {
 			args.push(name);
-		} else if (joinedValueOptions.has(name)) {
+		} else if (Object.prototype.hasOwnProperty.call(joinedOptions, `${command} ${name}`)) {
 			args.push(`${name}=${value}`);
 		} else {
 			args.push(name, value);
