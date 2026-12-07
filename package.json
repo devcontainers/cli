@@ -18,9 +18,9 @@
 		"node": ">=22.12.0"
 	},
 	"scripts": {
-		"compile": "npm-run-all clean-dist compile-dev",
-		"watch": "npm-run-all clean-dist compile-watch",
-		"package": "npm-run-all clean-dist compile-prod store-packagejson patch-packagejson npm-pack restore-packagejson",
+		"compile": "npm-run-all clean-dist compile-dev compile-types",
+		"watch": "npm-run-all clean-dist compile-types compile-watch",
+		"package": "npm-run-all clean-dist compile-prod compile-types store-packagejson patch-packagejson npm-pack restore-packagejson",
 		"store-packagejson": "copyfiles package.json build-tmp/",
 		"patch-packagejson": "node build/patch-packagejson.js",
 		"restore-packagejson": "copyfiles --up 1 build-tmp/package.json .",
@@ -29,6 +29,7 @@
 		"compile-prod": "node esbuild.js --production",
 		"compile-dev": "node esbuild.js",
 		"compile-watch": "node esbuild.js --watch",
+		"compile-types": "tsc -p build/tsconfig.dockerCLITypes.json",
 		"tsc-b": "tsc -b",
 		"tsc-b-w": "tsc -b -w",
 		"precommit": "node build/hygiene.js",
@@ -50,6 +51,7 @@
 		"ThirdPartyNotices.txt",
 		"devcontainer.js",
 		"dist/spec-node/devContainersSpecCLI.js",
+		"dist/spec-shutdown/dockerCLITypes.d.ts",
 		"package.json",
 		"scripts/updateUID.Dockerfile"
 	],
