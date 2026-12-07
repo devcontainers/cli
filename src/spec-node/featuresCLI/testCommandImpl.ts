@@ -12,6 +12,7 @@ import { FeaturesTestCommandInput } from './test';
 import { cpDirectoryLocal, rmLocal } from '../../spec-utils/pfs';
 import { nullLog } from '../../spec-utils/log';
 import { runCommandNoPty } from '../../spec-common/commonUtils';
+import { toDockerArgs } from '../../spec-shutdown/dockerUtils';
 import { Feature } from '../../spec-configuration/containerFeaturesConfiguration';
 import { getSafeId } from '../containerFeatures';
 
@@ -80,13 +81,13 @@ export async function doFeaturesTestCommand(args: FeaturesTestCommandInput): Pro
 
 async function cleanup(cliHost: CLIHost) {
 	// Delete any containers that have the 'devcontainer.is_test_run=true' label set.
-	const filterForContainerIdArgs = ['ps', '-a', '--filter', 'label=devcontainer.is_test_run=true', '--format', '{{.ID}}'];
+	const filterForContainerIdArgs = toDockerArgs({ command: 'ps', options: [['-a'], ['--filter', 'label=devcontainer.is_test_run=true'], ['--format', '{{.ID}}']] });
 	const { stdout } = (await runCommandNoPty({ cmd: 'docker', args: filterForContainerIdArgs, output: nullLog, exec: cliHost.exec }));
 	const containerIds = stdout.toString().split('\n').filter(id => id !== '').map(s => s.trim());
 	log(`Cleaning up ${containerIds.length} test containers...`, { prefix: '🧹', info: true });
 	for (const containerId of containerIds) {
 		log(`Removing container ${containerId}...`, { prefix: '🧹', info: true });
-		await cliHost.exec({ cmd: 'docker', args: ['rm', '-f', containerId], output: nullLog });
+		await cliHost.exec({ cmd: 'docker', args: toDockerArgs({ command: 'rm', options: [['-f']], container: containerId }), output: nullLog });
 	}
 }
 

@@ -7,7 +7,7 @@ import { createPlainLog, LogLevel, makeLog, nullLog } from '../spec-utils/log';
 import { inspectImageInRegistry, qualifyImageName } from '../spec-node/utils';
 import assert from 'assert';
 import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerCLI, dockerEngineVersion, dockerExecFunction, dockerPtyCLI, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, PartialExecParameters, removeContainer, toExecParameters, toPtyExecParameters } from '../spec-shutdown/dockerUtils';
-import { CLIHost, ExecFunction, ExecParameters, PtyExecFunction } from '../spec-common/commonUtils';
+import { CLIHost, ExecFunction, ExecParameters, PtyExecFunction, runCommandNoPty } from '../spec-common/commonUtils';
 import { PassThrough } from 'stream';
 import { dockerComposeCLIConfig } from '../spec-node/dockerCompose';
 import { execFileSync } from 'child_process';
@@ -60,7 +60,7 @@ describe('Docker utils', function () {
 	it('protects against concurrent removal', async () => {
 		const params = await createCLIParams(__dirname);
 		const verboseParams = { ...toExecParameters(params), output: makeLog(output, LogLevel.Info), print: 'continuous' as 'continuous' };
-		const { stdout } = await dockerCLI(verboseParams, 'run', '-d', 'ubuntu:latest', 'sleep', 'inf');
+		const { stdout } = await runCommandNoPty({ ...verboseParams, args: [...verboseParams.args || [], 'run', '-d', 'ubuntu:latest', 'sleep', 'inf'] });
 		const containerId = stdout.toString().trim();
 		const start = Date.now();
 		await Promise.all([
@@ -182,8 +182,8 @@ describe('Docker argument prefixes', () => {
 		await listContainers(resolver);
 		const events = await getEvents(resolver);
 		await events.exit;
-		await dockerCLI(toExecParameters(params), 'build', '.');
-		await dockerPtyCLI(resolver, 'run', 'image');
+		await dockerCLI(toExecParameters(params), { command: 'build', context: '.' });
+		await dockerPtyCLI(resolver, { command: 'run', image: 'image' });
 		assert.deepStrictEqual(calls.map(call => call.args), [
 			[...prefix, 'inspect', '--type', 'image', 'image'],
 			[...prefix, 'ps', '-q'],
@@ -286,7 +286,7 @@ describe('Docker argument prefixes', () => {
 			assert.strictEqual(params.cliVariant, CLIVariant.Podman);
 			assert.strictEqual(params.buildKitVersion?.versionString, 'podman ["prefix value","buildx","version"]');
 			assert.strictEqual(params.dockerEngineVersion?.versionString, 'podman ["prefix value","version","--format","{{.Server.Version}}"]');
-			const result = await dockerCLI(params, 'ps');
+			const result = await dockerCLI(params, { command: 'ps' });
 			assert.strictEqual(result.stdout.toString(), 'podman ["prefix value","ps"]');
 		} finally {
 			await Promise.all(disposables.map(dispose => dispose()));

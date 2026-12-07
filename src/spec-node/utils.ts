@@ -18,6 +18,7 @@ import { Workspace } from '../spec-utils/workspaces';
 import { URI } from 'vscode-uri';
 import { ShellServer } from '../spec-common/shellServer';
 import { inspectContainer, inspectContainers, inspectImage, getEvents, listContainers, ContainerDetails, DockerCLIParameters, dockerExecFunction, dockerPtyCLI, dockerPtyExecFunction, toDockerImageName, DockerComposeCLI, ImageDetails, dockerCLI, removeContainer, CLIVariant } from '../spec-shutdown/dockerUtils';
+import { DockerEvent } from '../spec-shutdown/dockerCLITypes';
 import { getRemoteWorkspaceFolder } from './dockerCompose';
 import { findGitRootFolder } from '../spec-common/git';
 import { parentURI, uriToFsPath } from '../spec-configuration/configurationCommonUtils';
@@ -204,7 +205,7 @@ export async function startEventSeen(params: DockerResolverParameters, labels: R
 					for (const line of lines) {
 						if (line.trim()) {
 							try {
-								const info = JSON.parse(line);
+								const info: DockerEvent = JSON.parse(line);
 								// Docker uses 'status', Podman 'Status'. Docker v29.0.0 onwards use 'Action' as 'status' is deprecated. 
 								if ((info.status || info.Status || info.Action) === 'start' && await hasLabels(params, info, labels)) {
 									eventsProcess.terminate();
@@ -253,10 +254,10 @@ function startEventSeenPolling(params: DockerResolverParameters, labels: Record<
 	};
 }
 
-async function hasLabels(params: DockerResolverParameters, info: any, expectedLabels: Record<string, string>) {
+async function hasLabels(params: DockerResolverParameters, info: DockerEvent, expectedLabels: Record<string, string>) {
 	const actualLabels = info.Actor?.Attributes
 		// Docker uses 'id', Podman 'ID'.
-		|| (await inspectContainer(params, info.id || info.ID)).Config.Labels
+		|| (await inspectContainer(params, (info.id || info.ID)!)).Config.Labels
 		|| {};
 	return Object.keys(expectedLabels)
 		.every(name => actualLabels[name] === expectedLabels[name]);
@@ -269,7 +270,7 @@ export async function checkDockerSupportForGPU(params: DockerResolverParameters)
 	if (params.gpuAvailability === 'none') {
 		return false;
 	}
-	const result = await dockerCLI(params, 'info', '-f', '{{.Runtimes.nvidia}}');
+	const result = await dockerCLI(params, { command: 'info', options: [['-f', '{{.Runtimes.nvidia}}']] });
 	const runtimeFound = result.stdout.includes('nvidia-container-runtime');
 	return runtimeFound;
 }
@@ -303,7 +304,7 @@ export async function inspectDockerImage(params: DockerResolverParameters | Dock
 			output.write(`Error fetching image details: ${inspectErr2?.message}`, LogLevel.Info);
 		}
 		try {
-			await retry(async () => dockerPtyCLI(params, 'pull', imageName), { maxRetries: 5, retryIntervalMilliseconds: 1000, output });
+			await retry(async () => dockerPtyCLI(params, { command: 'pull', image: imageName }), { maxRetries: 5, retryIntervalMilliseconds: 1000, output });
 		} catch (pullErr) {
 			logErrorStdoutStderr(inspectErr, output);
 			logErrorStdoutStderr(pullErr, output);

@@ -31,7 +31,7 @@ export async function ensureNoDisallowedFeatures(params: DockerCLIParameters, co
 	if (idLabels) {
 		const container = await findDevContainer(params, idLabels);
 		if (container?.State?.Status === 'running') {
-			await dockerCLI(params, 'stop', '-t', '0', container.Id);
+			await dockerCLI(params, { command: 'stop', options: [['-t', '0']], container: container.Id });
 			stopped = true;
 		}
 	}

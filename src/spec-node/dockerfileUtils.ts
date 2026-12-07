@@ -5,6 +5,7 @@
 
 import * as semver from 'semver';
 import { Mount } from '../spec-configuration/containerFeaturesConfiguration';
+import { DockerRunOption } from '../spec-shutdown/dockerCLITypes';
 
 
 const findFromLines = new RegExp(/^(?<line>\s*FROM.*)/, 'gmi');
@@ -277,11 +278,9 @@ export function supportsBuildContexts(dockerfile: Dockerfile) {
  * @param mount 
  * @returns mount command string 
  */
-export function generateMountCommand(mount: Mount | string): string[] {
-	const command: string = '--mount';
-
+export function generateMountCommand(mount: Mount | string): Extract<DockerRunOption, readonly ['--mount', string]> {
 	if (typeof mount === 'string') {
-		return [command, mount];
+		return ['--mount', mount];
 	}
 
 	const type: string = `type=${mount.type},`;
@@ -290,5 +289,5 @@ export function generateMountCommand(mount: Mount | string): string[] {
 
 	const args: string = `${type}${source}${destination}`;
 
-	return [command, args];
+	return ['--mount', args];
 }
