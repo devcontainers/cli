@@ -365,11 +365,11 @@ describe('Docker argv snapshot', function () {
 		await listContainers(params);
 		await listContainers(params, true, ['a=b', 'c=d']);
 		await removeContainer(params, 'c1');
-		await (await getEvents(params, { container: ['c1'], event: ['destroy'] })).exit;
-		await (await getEvents(createParams(cliHost, { cliVariant: CLIVariant.Podman }), { event: ['start'] })).exit;
+		await (await getEvents(params, CLIVariant.Docker, { container: ['c1'], event: ['destroy'] })).exit;
+		await (await getEvents(createParams(cliHost, { cliVariant: CLIVariant.Podman }), CLIVariant.Podman, { event: ['start'] })).exit;
 		await dockerBuildKitVersion(params);
-		await dockerEngineVersion(params);
-		await dockerEngineVersion(params, { useSimpleVersion: true });
+		await dockerEngineVersion(params, CLIVariant.Docker);
+		await dockerEngineVersion(params, CLIVariant.Wslc);
 		await lookupCLIVariant(toExecParameters(params));
 		return calls;
 	});

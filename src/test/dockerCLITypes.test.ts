@@ -5,6 +5,8 @@
 
 import * as assert from 'assert';
 import type { ContainerDetails, DockerCommand, DockerConditionsOf, DockerEvent, DockerInvocation, DockerJoinedOption, DockerJoinedOptionName, DockerOptionKey, DockerOptionName, DockerOptionValue, DockerRunOption, DockerRunOptions, DockerUsageKey, ImageDetails, UserArgs } from '../spec-shutdown/dockerCLITypes';
+import { CheckedInvocation, CheckedOption, commandWhen, DockerEnvironmentConditions, optionWhen } from '../spec-shutdown/dockerConditions';
+import { CLIVariant } from '../spec-shutdown/dockerUtils';
 
 // Compile-time checks of dockerCLITypes.ts as a tool standing in for the Docker CLI would use them (ts-node type-checks this file).
 
@@ -98,5 +100,39 @@ describe('Docker CLI types', () => {
 		const image: ImageDetails = { Architecture: 'arm64', Os: 'linux', Config: { User: 'root', Env: env, Labels: labels, Entrypoint: null, Cmd: command } };
 		const event: DockerEvent = { Action: 'start', id: 'c1', Actor: { Attributes: labels } };
 		assert.deepStrictEqual([container.Config.Env, image.Config.Cmd, event.Actor?.Attributes], [env, command, labels]);
+	});
+});
+
+// The CLI's own check that it only sends the keys of DockerConditions where its checks of the environment show they hold.
+describe('Docker CLI conditions where the CLI assembles arguments', () => {
+
+	it('require optionWhen and commandWhen for options, values and commands with conditions', () => {
+		// @ts-expect-error `--init` is not sent to WSL containers.
+		const init: CheckedOption<'run'> = ['--init'];
+		const checkedInit: CheckedOption<'run'> = optionWhen({ variant: CLIVariant.Docker }, 'run', ['--init']);
+		const port: CheckedOption<'run'> = ['-p', '8080'];
+		const nvidia: CheckedOption<'info'> = ['-f', '{{.Runtimes.nvidia}}'];
+		// @ts-expect-error Only this value of `info -f` has conditions.
+		const selinux: CheckedOption<'info'> = ['-f', '{{.Host.Security.SELinuxEnabled}}'];
+		// @ts-expect-error `buildx build` is only sent with BuildKit.
+		const buildx: CheckedInvocation = { command: 'buildx build', context: '.' };
+		const checkedBuildx: CheckedInvocation = commandWhen({ buildKit: {} }, { command: 'buildx build', context: '.' });
+		assert.deepStrictEqual([init, checkedInit, port, nvidia, selinux, buildx.command, checkedBuildx.command], [['--init'], ['--init'], ['-p', '8080'], ['-f', '{{.Runtimes.nvidia}}'], ['-f', '{{.Host.Security.SELinuxEnabled}}'], 'buildx build', 'buildx build']);
+	});
+
+	it('check the environment against DockerConditions', () => {
+		const notWslc: Equal<DockerEnvironmentConditions<{ variant: CLIVariant.Docker | CLIVariant.Podman }>, 'notWslc'> = true;
+		const podmanOnLinux: Equal<DockerEnvironmentConditions<{ variant: CLIVariant.Podman; platform: 'linux' }>, 'podman' | 'notWslc' | 'linux'> = true;
+		const unknown: Equal<DockerEnvironmentConditions<{ variant: CLIVariant; platform: NodeJS.Platform; gpu: boolean }>, never> = true;
+		// @ts-expect-error WSL containers don't get `--init`.
+		const wslcInit = optionWhen({ variant: CLIVariant.Wslc }, 'run', ['--init']);
+		// @ts-expect-error `--userns` also needs Linux.
+		const userns = optionWhen({ variant: CLIVariant.Podman }, 'run', ['--userns', 'keep-id']);
+		const linuxUserns = optionWhen({ variant: CLIVariant.Podman, platform: 'linux' }, 'run', ['--userns', 'keep-id']);
+		// @ts-expect-error The conditions of the command apply too: `--format json` also needs an environment without WSL containers.
+		const format = optionWhen({ variant: CLIVariant.Podman as CLIVariant.Podman | CLIVariant.Wslc }, 'events', ['--format', 'json']);
+		// @ts-expect-error `-p` has no conditions, so `optionWhen` isn't needed.
+		const unconditional = optionWhen({ variant: CLIVariant.Docker }, 'run', ['-p', '8080']);
+		assert.deepStrictEqual([notWslc, podmanOnLinux, unknown, wslcInit, userns, linuxUserns, format, unconditional], [true, true, true, ['--init'], ['--userns', 'keep-id'], ['--userns', 'keep-id'], ['--format', 'json'], ['-p', '8080']]);
 	});
 });

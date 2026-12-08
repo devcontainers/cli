@@ -365,7 +365,9 @@ export type DockerCondition = 'podman' | 'notPodman' | 'wslc' | 'notWslc' | 'lin
  * The commands, options and values the CLI only sends in some environments, by `DockerUsageKey`, with the conditions that
  * must all hold. The conditions of a key's command and option apply too, e.g. `events --format json` is only sent to
  * Podman and, from `events`, not to WSL containers (see `DockerConditionsOf`). Keys not listed are sent in any
- * environment. Whether the CLI sends something also depends on the configuration.
+ * environment. Whether the CLI sends something also depends on the configuration. The CLI checks at compile time that
+ * it only sends these keys where its own checks of the environment show their conditions hold, so this table is kept in
+ * sync with the code.
  *
  * A tool can leave out what its environment doesn't support, e.g. for a Docker CLI without BuildKit and GPUs:
  * ```ts

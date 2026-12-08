@@ -13,6 +13,7 @@ import { cpDirectoryLocal, rmLocal } from '../../spec-utils/pfs';
 import { nullLog } from '../../spec-utils/log';
 import { runCommandNoPty } from '../../spec-common/commonUtils';
 import { toDockerArgs } from '../../spec-shutdown/dockerUtils';
+import { optionWhen } from '../../spec-shutdown/dockerConditions';
 import { Feature } from '../../spec-configuration/containerFeaturesConfiguration';
 import { getSafeId } from '../containerFeatures';
 
@@ -81,7 +82,7 @@ export async function doFeaturesTestCommand(args: FeaturesTestCommandInput): Pro
 
 async function cleanup(cliHost: CLIHost) {
 	// Delete any containers that have the 'devcontainer.is_test_run=true' label set.
-	const filterForContainerIdArgs = toDockerArgs({ command: 'ps', options: [['-a'], ['--filter', 'label=devcontainer.is_test_run=true'], ['--format', '{{.ID}}']] });
+	const filterForContainerIdArgs = toDockerArgs({ command: 'ps', options: [['-a'], ['--filter', 'label=devcontainer.is_test_run=true'], optionWhen({ featuresTest: true }, 'ps', ['--format', '{{.ID}}'])] });
 	const { stdout } = (await runCommandNoPty({ cmd: 'docker', args: filterForContainerIdArgs, output: nullLog, exec: cliHost.exec }));
 	const containerIds = stdout.toString().split('\n').filter(id => id !== '').map(s => s.trim());
 	log(`Cleaning up ${containerIds.length} test containers...`, { prefix: '🧹', info: true });

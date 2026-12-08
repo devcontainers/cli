@@ -180,7 +180,7 @@ describe('Docker argument prefixes', () => {
 		const original = prefix.slice();
 		await inspectImage(params, 'image');
 		await listContainers(resolver);
-		const events = await getEvents(resolver);
+		const events = await getEvents(resolver, CLIVariant.Docker);
 		await events.exit;
 		await dockerCLI(toExecParameters(params), { command: 'build', context: '.' });
 		await dockerPtyCLI(resolver, { command: 'run', image: 'image' });
@@ -222,7 +222,7 @@ describe('Docker argument prefixes', () => {
 	it('prefixes all Docker version probes', async () => {
 		const { calls, params } = recordingHost('Docker 28.0.0');
 		assert.strictEqual((await dockerBuildKitVersion(params))?.versionMatch, '28.0.0');
-		assert.strictEqual((await dockerEngineVersion(params))?.versionMatch, '28.0.0');
+		assert.strictEqual((await dockerEngineVersion(params, CLIVariant.Docker))?.versionMatch, '28.0.0');
 		assert.strictEqual(await lookupCLIVariant(toExecParameters(params)), CLIVariant.Docker);
 		assert.deepStrictEqual(calls.map(call => call.args), [
 			[...prefix, 'buildx', 'version'],

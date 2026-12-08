@@ -11,7 +11,8 @@ import { Event } from '../spec-utils/event';
 import { escapeRegExCharacters } from '../spec-utils/strings';
 import { delay } from '../spec-common/async';
 import { OCIAuthDiagnostics } from '../spec-common/ociAuth';
-import { ContainerDetails as DockerContainerDetails, DockerCommand, DockerEventsOption, DockerExecOption, DockerInvocation, DockerJoinedOption, DockerPsOption, ImageDetails, UserArgs } from './dockerCLITypes';
+import { ContainerDetails as DockerContainerDetails, DockerCommand, DockerInvocation, DockerJoinedOption, ImageDetails, UserArgs } from './dockerCLITypes';
+import { CheckedInvocation, CheckedOption, commandWhen, optionWhen } from './dockerConditions';
 
 export type { ImageDetails };
 
@@ -123,7 +124,7 @@ async function inspect<T>(params: DockerCLIParameters | PartialExecParameters | 
 }
 
 export async function listContainers(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, all = false, labels: string[] = []) {
-	const options: DockerPsOption[] = [['-q']];
+	const options: CheckedOption<'ps'>[] = [['-q']];
 	if (all) {
 		options.push(['-a']);
 	}
@@ -138,7 +139,8 @@ export async function listContainers(params: DockerCLIParameters | PartialExecPa
 }
 
 export async function removeContainer(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, nameOrId: string) {
-	const useEvents = !('cliVariant' in params && params.cliVariant === CLIVariant.Wslc);
+	// Docker when unknown, like lookupCLIVariant.
+	const variant = 'cliVariant' in params ? params.cliVariant : CLIVariant.Docker;
 	let eventsProcess: Exec | undefined;
 	let removedSeenP: Promise<void> | undefined;
 	try {
@@ -152,8 +154,8 @@ export async function removeContainer(params: DockerCLIParameters | PartialExecP
 				if (i === n - 1 || !stderr.includes('already in progress')) {
 					throw err;
 				}
-				if (useEvents && !removedSeenP) {
-					eventsProcess = await getEvents(params, {
+				if (variant !== CLIVariant.Wslc && !removedSeenP) {
+					eventsProcess = await getEvents(params, variant, {
 						container: [nameOrId],
 						event: ['destroy'],
 					});
@@ -184,17 +186,20 @@ export interface DockerEventsFilters {
 	event?: ('start' | 'destroy')[];
 }
 
-export async function getEvents(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, filters?: DockerEventsFilters) {
+/** `docker events`, which WSL containers don't support. */
+export async function getEvents(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, variant: Exclude<CLIVariant, CLIVariant.Wslc>, filters?: DockerEventsFilters) {
 	const { exec, cmd, args, env, output } = toExecParameters(params);
-	const format = 'cliVariant' in params && params.cliVariant === CLIVariant.Podman ? 'json' : '{{json .}}'; // https://github.com/containers/libpod/issues/5981
-	const options: DockerEventsOption[] = [['--format', format]];
+	const format = variant === CLIVariant.Podman // https://github.com/containers/libpod/issues/5981
+		? optionWhen({ variant }, 'events', ['--format', 'json'])
+		: optionWhen({ variant }, 'events', ['--format', '{{json .}}']);
+	const options: CheckedOption<'events'>[] = [format];
 	for (const container of filters?.container || []) {
 		options.push(['--filter', `container=${container}`]);
 	}
 	for (const event of filters?.event || []) {
 		options.push(['--filter', `event=${event}`]);
 	}
-	const combinedArgs = (args || []).concat(toDockerArgs({ command: 'events', options }));
+	const combinedArgs = (args || []).concat(toDockerArgs(commandWhen({ variant }, { command: 'events', options })));
 
 	const p = await exec({
 		cmd,
@@ -238,15 +243,15 @@ export async function dockerBuildKitVersion(params: DockerCLIParameters | Partia
 	}
 }
 
-export async function dockerEngineVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, options?: { useSimpleVersion?: boolean }): Promise<{ versionString: string; versionMatch?: string } | undefined> {
+export async function dockerEngineVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, variant: CLIVariant): Promise<{ versionString: string; versionMatch?: string } | undefined> {
     try {
         const execParams = {
             ...toExecParameters(params),
             print: true,
         };
-        const result = await dockerCLI(execParams, options?.useSimpleVersion
+        const result = await dockerCLI(execParams, variant === CLIVariant.Wslc
             ? { command: 'version' }
-            : { command: 'version', options: [['--format', '{{.Server.Version}}']] });
+            : { command: 'version', options: [optionWhen({ variant }, 'version', ['--format', '{{.Server.Version}}'])] });
         const versionString = result.stdout.toString().trim();
         const versionMatch = versionString.match(/(?<major>[0-9]+)\.(?<minor>[0-9]+)\.(?<patch>[0-9]+)/);
         if (!versionMatch) {
@@ -258,7 +263,7 @@ export async function dockerEngineVersion(params: DockerCLIParameters | PartialE
     }
 }
 
-export async function dockerCLI(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, invocation: DockerInvocation) {
+export async function dockerCLI(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, invocation: CheckedInvocation) {
 	const partial = toExecParameters(params);
 	return runCommandNoPty({
 		...partial,
@@ -273,7 +278,8 @@ const joinedOptions: Readonly<Record<DockerJoinedOption, true>> = {
 };
 
 /** The arguments of a Docker CLI invocation, without the global arguments of `--docker-arg`. */
-export function toDockerArgs(invocation: DockerInvocation): string[] {
+export function toDockerArgs(checkedInvocation: CheckedInvocation): string[] {
+	const invocation: DockerInvocation = checkedInvocation;
 	switch (invocation.command) {
 		case '-v':
 		case 'buildx version':
@@ -349,7 +355,7 @@ export async function lookupCLIVariant(params: PartialExecParameters): Promise<C
 	return CLIVariant.Docker;
 }
 
-export async function dockerPtyCLI(params: PartialPtyExecParameters | DockerResolverParameters | DockerCLIParameters, invocation: DockerInvocation) {
+export async function dockerPtyCLI(params: PartialPtyExecParameters | DockerResolverParameters | DockerCLIParameters, invocation: CheckedInvocation) {
 	const partial = toPtyExecParameters(params);
 	return runCommand({
 		...partial,
@@ -429,7 +435,7 @@ function replacingLog(original: Log, search: string, replace: string) {
 
 function toDockerExecArgs(containerName: string, user: string | undefined, params: ExecParameters | PtyExecParameters, pty: boolean) {
 	const { env, cwd, cmd, args } = params;
-	const options: DockerExecOption[] = [['-i']];
+	const options: CheckedOption<'exec'>[] = [['-i']];
 	if (pty) {
 		options.push(['-t']);
 	}

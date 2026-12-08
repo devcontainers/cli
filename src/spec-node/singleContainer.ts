@@ -8,7 +8,7 @@ import { createContainerProperties, startEventSeen, ResolverResult, getTunnelInf
 import { ContainerProperties, setupInContainer, ResolverProgress, ResolverParameters } from '../spec-common/injectHeadless';
 import { ContainerError, toErrorText } from '../spec-common/errors';
 import { ContainerDetails, listContainers, DockerCLIParameters, inspectContainers, dockerCLI, dockerPtyCLI, toPtyExecParameters, ImageDetails, toExecParameters, removeContainer, CLIVariant, userArgs } from '../spec-shutdown/dockerUtils';
-import { DockerBuildOption, DockerBuildxBuildOption, DockerInvocation, DockerRunOption } from '../spec-shutdown/dockerCLITypes';
+import { CheckedInvocation, CheckedOption, commandWhen, optionWhen } from '../spec-shutdown/dockerConditions';
 import { DevContainerConfig, DevContainerFromDockerfileConfig, DevContainerFromImageConfig } from '../spec-configuration/configuration';
 import { LogLevel, Log, makeLog } from '../spec-utils/log';
 import { extendImage, getExtendImageBuildInfo, updateRemoteUserUID } from './containerFeatures';
@@ -151,9 +151,9 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 	const extendImageBuildInfo = await getExtendImageBuildInfo(buildParams, configWithRaw, baseName, imageBuildInfo, undefined, additionalFeatures, false);
 
 	let finalDockerfilePath = dockerfilePath;
-	const featureBuildContexts: DockerBuildxBuildOption[] = [];
-	const featureBuildArgs: DockerBuildOption[] = [];
-	const featureSecurityOpts: DockerBuildxBuildOption[] = [];
+	const featureBuildContexts: CheckedOption<'buildx build'>[] = [];
+	const featureBuildArgs: CheckedOption<'build'>[] = [];
+	const featureSecurityOptions: CheckedOption<'buildx build'>[] = [];
 	if (extendImageBuildInfo?.featureBuildInfo) {
 		const { featureBuildInfo } = extendImageBuildInfo;
 		// We add a '# syntax' line at the start, so strip out any existing line
@@ -173,16 +173,14 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 			featureBuildArgs.push(['--build-arg', `${buildArg}=${featureBuildInfo.buildArgs[buildArg]}`]);
 		}
 
-		for (const securityOpt of featureBuildInfo.securityOpts) {
-			featureSecurityOpts.push(['--security-opt', securityOpt]);
-		}
+		featureSecurityOptions.push(...featureBuildInfo.securityOptions);
 	}
 
 	if (!buildParams.buildKitVersion &&
 		(buildParams.buildxPlatform || buildParams.buildxPush)) {
 		throw new ContainerError({ description: '--platform or --push require BuildKit enabled.', data: { fileWithError: dockerfilePath } });
 	}
-	const buildxOptions: DockerBuildxBuildOption[] = [];
+	const buildxOptions: CheckedOption<'buildx build'>[] = [];
 	if (buildParams.buildKitVersion) {
 		if (buildParams.buildxPlatform) {
 			output.write('Setting BuildKit platform(s): ' + buildParams.buildxPlatform, LogLevel.Trace);
@@ -204,7 +202,7 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 			buildxOptions.push(['--build-arg', 'BUILDKIT_INLINE_CACHE=1']);
 		}
 	}
-	const options: DockerBuildOption[] = [['-f', finalDockerfilePath]];
+	const options: CheckedOption<'build'>[] = [['-f', finalDockerfilePath]];
 
 	baseImageNames.map(imageName => options.push(['-t', imageName]));
 
@@ -244,8 +242,8 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 	const buildOptions = userArgs(config.build?.options);
 	const context = await uriToWSLFsPath(getDockerContextPath(cliHost, config), cliHost);
 	// Features only have build contexts and security options with BuildKit.
-	const invocation: DockerInvocation = buildParams.buildKitVersion
-		? { command: 'buildx build', options: [...buildxOptions, ...options], userArgs: buildOptions, optionsAfterUserArgs: [...featureBuildContexts, ...featureBuildArgs, ...featureSecurityOpts], context }
+	const invocation: CheckedInvocation = buildParams.buildKitVersion
+		? commandWhen({ buildKit: buildParams.buildKitVersion }, { command: 'buildx build', options: [...buildxOptions, ...options], userArgs: buildOptions, optionsAfterUserArgs: [...featureBuildContexts, ...featureBuildArgs, ...featureSecurityOptions], context })
 		: { command: 'build', options, userArgs: buildOptions, optionsAfterUserArgs: featureBuildArgs, context };
 	try {
 		if (buildParams.isTTY) {
@@ -325,11 +323,12 @@ export async function findDevContainer(params: DockerCLIParameters | DockerResol
 }
 
 export async function extraRunArgs(common: ResolverParameters, params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig) {
-	const extraArguments: DockerRunOption[] = [];
+	const extraArguments: CheckedOption<'run'>[] = [];
 	if (config.hostRequirements?.gpu) {
-		if (await checkDockerSupportForGPU(params)) {
+		const gpu = await checkDockerSupportForGPU(params);
+		if (gpu) {
 			common.output.write(`GPU support found, add GPU flags to docker call.`);
-			extraArguments.push(['--gpus', 'all']);
+			extraArguments.push(optionWhen({ gpu }, 'run', ['--gpus', 'all']));
 		} else {
 			if (config.hostRequirements?.gpu !== 'optional') {
 				common.output.write('No GPU support found yet a GPU was required - consider marking it as "optional"', LogLevel.Warning);
@@ -345,44 +344,45 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 
 	const appPort = config.appPort;
 	const exposedPorts = typeof appPort === 'number' || typeof appPort === 'string' ? [appPort] : appPort || [];
-	const exposed = exposedPorts.map((port): DockerRunOption => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]);
+	const exposed = exposedPorts.map((port): CheckedOption<'run'> => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]);
 
-	const cwdMount: DockerRunOption[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume(workspaceMount) : ['--mount', workspaceMount]] : [];
-	const additionalMount: DockerRunOption[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume(additionalMountString) : ['--mount', additionalMountString]] : [];
+	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, workspaceMount) : ['--mount', workspaceMount]] : [];
+	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, additionalMountString) : ['--mount', additionalMountString]] : [];
 
 	const envObj = mergedConfig.containerEnv || {};
 	const containerEnv = Object.keys(envObj)
-		.map((key): DockerRunOption => ['-e', `${key}=${envObj[key]}`]);
+		.map((key): CheckedOption<'run'> => ['-e', `${key}=${envObj[key]}`]);
 
-	const containerUserArgs: DockerRunOption[] = containerUser ? [['-u', containerUser]] : [];
+	const containerUserArgs: CheckedOption<'run'>[] = containerUser ? [['-u', containerUser]] : [];
 
-	const featureArgs: DockerRunOption[] = [];
+	const notWslc = params.cliVariant !== CLIVariant.Wslc ? { variant: params.cliVariant } : undefined;
+	const featureArgs: CheckedOption<'run'>[] = [];
 	// wslc does not support --init, --privileged, --cap-add, or --security-opt
-	if (params.cliVariant !== CLIVariant.Wslc) {
+	if (notWslc) {
 		if (mergedConfig.init) {
-			featureArgs.push(['--init']);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--init']));
 		}
 		if (mergedConfig.privileged) {
-			featureArgs.push(['--privileged']);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--privileged']));
 		}
 		for (const cap of mergedConfig.capAdd || []) {
-			featureArgs.push(['--cap-add', cap]);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--cap-add', cap]));
 		}
 		for (const securityOpt of mergedConfig.securityOpt || []) {
-			featureArgs.push(['--security-opt', securityOpt]);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--security-opt', securityOpt]));
 		}
 	}
 
 	const featureMounts = [
 		...mergedConfig.mounts || [],
 		...params.additionalMounts,
-	].map((m): DockerRunOption => {
+	].map((m): CheckedOption<'run'> => {
 		const mountOption = generateMountCommand(m);
-		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume(mountOption[1]) : mountOption;
+		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, mountOption[1]) : mountOption;
 	});
 
 	const customEntrypoints = mergedConfig.entrypoints || [];
-	const entrypoint: DockerRunOption = ['--entrypoint', '/bin/sh'];
+	const entrypoint: CheckedOption<'run'> = ['--entrypoint', '/bin/sh'];
 	const cmd = ['-c', `echo Container started
 trap "exit 0" 15
 ${customEntrypoints.join('\n')}
@@ -395,10 +395,10 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 		cmd.push(...details.Config.Cmd || []);
 	}
 
-	const invocation: DockerInvocation = {
+	const invocation: CheckedInvocation = {
 		command: 'run',
 		options: [
-			...(params.cliVariant === CLIVariant.Wslc ? [] : [['--sig-proxy', 'false'], ['-a', 'STDOUT'], ['-a', 'STDERR']] satisfies DockerRunOption[]),
+			...(notWslc ? [optionWhen(notWslc, 'run', ['--sig-proxy', 'false']), optionWhen(notWslc, 'run', ['-a', 'STDOUT']), optionWhen(notWslc, 'run', ['-a', 'STDERR'])] : []),
 			...exposed,
 			...cwdMount,
 			...additionalMount,
@@ -414,7 +414,7 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 			...(await extraRunArgs(common, params, config) || []),
 			...featureArgs,
 			entrypoint,
-			...Object.keys(extraLabels).map((key): DockerRunOption => ['-l', `${key}=${extraLabels[key]}`]),
+			...Object.keys(extraLabels).map((key): CheckedOption<'run'> => ['-l', `${key}=${extraLabels[key]}`]),
 		],
 		image: imageName,
 		args: cmd,
@@ -435,14 +435,15 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 	common.output.stop(text, start);
 }
 
-async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>): Promise<DockerRunOption[]> {
+async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>): Promise<CheckedOption<'run'>[]> {
 	if (params.cliVariant === CLIVariant.Podman && params.common.cliHost.platform === 'linux') {
-		const options: DockerRunOption[] = [['--security-opt', 'label=disable']];
+		const podmanOnLinux = { variant: params.cliVariant, platform: params.common.cliHost.platform };
+		const options: CheckedOption<'run'>[] = [optionWhen(podmanOnLinux, 'run', ['--security-opt', 'label=disable'])];
 		const hasIdMapping = (config.runArgs || []).some(arg => /--[ug]idmap(=|$)/.test(arg));
 		if (!hasIdMapping) {
 			const remoteUser = mergedConfig.remoteUser || findUserArg(config.runArgs) || (await imageDetails()).Config.User || 'root';
 			if (remoteUser !== 'root' && remoteUser !== '0') {
-				options.push(['--userns', 'keep-id']);
+				options.push(optionWhen(podmanOnLinux, 'run', ['--userns', 'keep-id']));
 			}
 		}
 		return options;
@@ -451,7 +452,7 @@ async function getPodmanArgs(params: DockerResolverParameters, config: DevContai
 }
 
 // Convert a --mount string (e.g., "type=bind,source=/a,target=/b,consistency=cached") to -v syntax for wslc.
-function convertMountToVolume(mountStr: string): DockerRunOption {
+function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mountStr: string): CheckedOption<'run'> {
 	const parts = new Map(mountStr.split(',').map(p => {
 		const eq = p.indexOf('=');
 		return eq === -1 ? [p, ''] : [p.substring(0, eq), p.substring(eq + 1)];
@@ -459,16 +460,16 @@ function convertMountToVolume(mountStr: string): DockerRunOption {
 	const source = parts.get('source') || parts.get('src') || '';
 	const target = parts.get('target') || parts.get('dst') || parts.get('destination') || '';
 	if (source && target) {
-		return ['-v', `${source}:${target}`];
+		return optionWhen(wslc, 'run', ['-v', `${source}:${target}`]);
 	}
 	if (target) {
-		return ['-v', target];
+		return optionWhen(wslc, 'run', ['-v', target]);
 	}
 	// Fallback: pass as --mount and let the runtime handle it.
 	return ['--mount', mountStr];
 }
 
-function getLabels(labels: string[]): DockerRunOption[] {
+function getLabels(labels: string[]): CheckedOption<'run'>[] {
 	return labels.map(each => ['-l', each]);
 }
 

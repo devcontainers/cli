@@ -185,7 +185,7 @@ export async function startEventSeen(params: DockerResolverParameters, labels: R
 	if (params.cliVariant === CLIVariant.Wslc) {
 		return startEventSeenPolling(params, labels, canceled, output, trace);
 	}
-	const eventsProcess = await getEvents(params, { event: ['start'] });
+	const eventsProcess = await getEvents(params, params.cliVariant, { event: ['start'] });
 	return {
 		started: new Promise<void>((resolve, reject) => {
 			canceled.catch(err => {
@@ -263,7 +263,7 @@ async function hasLabels(params: DockerResolverParameters, info: DockerEvent, ex
 		.every(name => actualLabels[name] === expectedLabels[name]);
 }
 
-export async function checkDockerSupportForGPU(params: DockerResolverParameters): Promise<Boolean> {
+export async function checkDockerSupportForGPU(params: DockerResolverParameters): Promise<boolean> {
 	if (params.gpuAvailability === 'all') {
 		return true;
 	}

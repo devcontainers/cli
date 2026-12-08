@@ -7,7 +7,7 @@ import * as path from 'path';
 
 import { DevContainerConfig } from '../spec-configuration/configuration';
 import { dockerCLI, dockerPtyCLI, ImageDetails, toExecParameters, toPtyExecParameters, CLIVariant } from '../spec-shutdown/dockerUtils';
-import { DockerBuildOption, DockerBuildxBuildOption, DockerBuildxBuildOptions, DockerInvocation } from '../spec-shutdown/dockerCLITypes';
+import { CheckedInvocation, CheckedOption, commandWhen, optionWhen } from '../spec-shutdown/dockerConditions';
 import { LogLevel, makeLog } from '../spec-utils/log';
 import { FeaturesConfig, getContainerFeaturesBaseDockerFile, getFeatureInstallWrapperScript, getFeatureLayers, getFeatureMainValue, getFeatureValueObject, generateFeaturesConfig, Feature, generateContainerEnvs } from '../spec-configuration/containerFeaturesConfiguration';
 import { readLocalFile } from '../spec-utils/pfs';
@@ -63,7 +63,7 @@ export async function extendImage(params: DockerResolverParameters, config: Subs
 		(params.buildxPlatform || params.buildxPush)) {
 		throw new ContainerError({ description: '--platform or --push require BuildKit enabled.', data: { fileWithError: dockerfilePath } });
 	}
-	const buildxOptions: DockerBuildxBuildOption[] = [];
+	const buildxOptions: CheckedOption<'buildx build'>[] = [];
 	if (params.buildKitVersion) {
 		// --platform
 		if (params.buildxPlatform) {
@@ -95,11 +95,9 @@ export async function extendImage(params: DockerResolverParameters, config: Subs
 			buildxOptions.push(['--build-context', `${buildContext}=${featureBuildInfo.buildKitContexts[buildContext]}`]);
 		}
 
-		for (const securityOpt of featureBuildInfo.securityOpts) {
-			buildxOptions.push(['--security-opt', securityOpt]);
-		}
+		buildxOptions.push(...featureBuildInfo.securityOptions);
 	}
-	const options: DockerBuildOption[] = [];
+	const options: CheckedOption<'build'>[] = [];
 	if (params.buildNoCache) {
 		options.push(['--no-cache']);
 	}
@@ -117,8 +115,8 @@ export async function extendImage(params: DockerResolverParameters, config: Subs
 		...(additionalImageNames.length > 0 ? additionalImageNames : [updatedImageName]).map(name => ['-t', name] as const),
 		...params.additionalLabels.map(label => ['--label', label] as const),
 	);
-	const invocation: DockerInvocation = params.buildKitVersion
-		? { command: 'buildx build', options: [...buildxOptions, ...options], context: emptyTempDir }
+	const invocation: CheckedInvocation = params.buildKitVersion
+		? commandWhen({ buildKit: params.buildKitVersion }, { command: 'buildx build', options: [...buildxOptions, ...options], context: emptyTempDir })
 		: { command: 'build', options, context: emptyTempDir };
 
 	if (params.isTTY) {
@@ -190,7 +188,8 @@ export interface ImageBuildOptions {
 	dockerfilePrefixContent: string;
 	buildArgs: Record<string, string>;
 	buildKitContexts: Record<string, string>;
-	securityOpts: DockerBuildxBuildOptions['--security-opt'][];
+	/** `--security-opt label=disable` for Podman with SELinux. */
+	securityOptions: CheckedOption<'buildx build'>[];
 }
 
 async function getImageBuildOptions(params: DockerResolverParameters, config: SubstitutedConfig<DevContainerConfig>, dstFolder: string, baseName: string, imageBuildInfo: ImageBuildInfo): Promise<ImageBuildOptions> {
@@ -209,7 +208,7 @@ ${getDevcontainerMetadataLabel(getDevcontainerMetadata(imageBuildInfo.metadata, 
             _DEV_CONTAINERS_BASE_IMAGE: baseName,
         } as Record<string, string>,
         buildKitContexts: {} as Record<string, string>,
-        securityOpts: [],
+        securityOptions: [],
     };
 }
 
@@ -240,7 +239,7 @@ async function getFeaturesBuildOptions(params: DockerResolverParameters, devCont
 	const minRequiredVersion = [0, 8, 0];
 	const useBuildKitBuildContexts = buildKitVersionParsed ? !isEarlierVersion(buildKitVersionParsed, minRequiredVersion) : false;
 	const buildContentImageName = 'dev_container_feature_content_temp';
-	const disableSELinuxLabels = useBuildKitBuildContexts && await isUsingSELinuxLabels(params);
+	const selinuxLabels = useBuildKitBuildContexts ? await getSELinuxLabelsEnvironment(params) : undefined;
     // Access Docker engine version
     const dockerEngineVersionParsed = params.dockerEngineVersion?.versionMatch ? parseVersion(params.dockerEngineVersion.versionMatch) : undefined;
     const minDockerEngineVersion = [23, 0, 0];
@@ -327,7 +326,7 @@ ARG _DEV_CONTAINERS_BASE_IMAGE=scratch
 	`;
 		const buildContentDockerfilePath = cliHost.path.join(dstFolder, 'Dockerfile.buildContent');
 		await cliHost.writeFile(buildContentDockerfilePath, Buffer.from(buildContentDockerfile));
-		const buildContentInvocation: DockerInvocation = {
+		const buildContentInvocation: CheckedInvocation = {
 			command: 'build',
 			options: [
 				['-t', buildContentImageName],
@@ -355,28 +354,37 @@ ARG _DEV_CONTAINERS_BASE_IMAGE=scratch
 			_DEV_CONTAINERS_FEATURE_CONTENT_SOURCE: buildContentImageName,
 		},
 		buildKitContexts: useBuildKitBuildContexts ? { dev_containers_feature_content_source: dstFolder } : {},
-		securityOpts: disableSELinuxLabels ? ['label=disable'] : [],
+		securityOptions: selinuxLabels ? [optionWhen(selinuxLabels, 'buildx build', ['--security-opt', 'label=disable'])] : [],
 	};
 }
 
-async function isUsingSELinuxLabels(params: DockerResolverParameters): Promise<boolean> {
+// The environment in which BuildKit needs SELinux labels disabled, if it does.
+async function getSELinuxLabelsEnvironment(params: DockerResolverParameters) {
 	try {
 		const { common } = params;
 		const { cliHost, output } = common;
-		return params.cliVariant === CLIVariant.Podman && cliHost.platform === 'linux'
-			&& (await runCommandNoPty({
-				exec: cliHost.exec,
-				cmd: 'getenforce',
-				output,
-				print: true,
-			})).stdout.toString().trim() !== 'Disabled'
-			&& (await dockerCLI({
-				...toExecParameters(params),
-				print: true,
-			}, { command: 'info', options: [['-f', '{{.Host.Security.SELinuxEnabled}}']] })).stdout.toString().trim() === 'true';
+		// The caller only checks with BuildKit 0.8 or later.
+		if (params.cliVariant !== CLIVariant.Podman || cliHost.platform !== 'linux' || !params.buildKitVersion) {
+			return undefined;
+		}
+		const selinux = (await runCommandNoPty({
+			exec: cliHost.exec,
+			cmd: 'getenforce',
+			output,
+			print: true,
+		})).stdout.toString().trim() !== 'Disabled';
+		if (!selinux) {
+			return undefined;
+		}
+		const env = { variant: params.cliVariant, platform: cliHost.platform, buildKit: params.buildKitVersion, selinux };
+		const { stdout } = await dockerCLI({
+			...toExecParameters(params),
+			print: true,
+		}, { command: 'info', options: [optionWhen(env, 'info', ['-f', '{{.Host.Security.SELinuxEnabled}}'])] });
+		return stdout.toString().trim() === 'true' ? env : undefined;
 	} catch {
 		// If we can't run the commands, assume SELinux is not enabled.
-		return false;
+		return undefined;
 		
 	}
 }
@@ -461,7 +469,7 @@ export async function updateRemoteUserUID(params: DockerResolverParameters, merg
 	await cliHost.rename(tmpDockerfile, destDockerfile);
 	const emptyFolder = getEmptyContextFolder(common);
 	await cliHost.mkdirp(emptyFolder);
-	const options: DockerBuildOption[] = [
+	const options: CheckedOption<'build'>[] = [
 		['-f', destDockerfile],
 		['-t', fixedImageName],
 	];
@@ -475,7 +483,7 @@ export async function updateRemoteUserUID(params: DockerResolverParameters, merg
 		['--build-arg', `NEW_GID=${await cliHost.getgid!()}`],
 		['--build-arg', `IMAGE_USER=${imageUser}`],
 	);
-	const invocation: DockerInvocation = { command: 'build', options, context: emptyFolder };
+	const invocation: CheckedInvocation = { command: 'build', options, context: emptyFolder };
 	if (params.isTTY) {
 		await dockerPtyCLI(params, invocation);
 	} else {
