@@ -1,0 +1,538 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as assert from 'assert';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { PassThrough } from 'stream';
+import { URI } from 'vscode-uri';
+import { CLIHost } from '../spec-common/cliHost';
+import { ExecFunction, PtyExecFunction } from '../spec-common/commonUtils';
+import { createNullLifecycleHook, ResolverParameters } from '../spec-common/injectHeadless';
+import { createOCIAuthDiagnostics } from '../spec-common/ociAuth';
+import { DevContainerFromDockerfileConfig, DevContainerFromImageConfig } from '../spec-configuration/configuration';
+import { Mount } from '../spec-configuration/containerFeaturesConfiguration';
+import { updateRemoteUserUID } from '../spec-node/containerFeatures';
+import { ensureNoDisallowedFeatures } from '../spec-node/disallowedFeatures';
+import { MergedDevContainerConfig } from '../spec-node/imageMetadata';
+import { buildNamedImageAndExtend, openDockerfileDevContainer, spawnDevContainer } from '../spec-node/singleContainer';
+import { DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
+import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
+import { ContainerDetails, DockerCondition, DockerConditions, ImageDetails } from '../spec-shutdown/dockerCLITypes';
+import { LogLevel, nullLog } from '../spec-utils/log';
+
+// Records the argv of the Docker CLI invocations of representative configurations and compares them with
+// dockerArgv.snapshot.json. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to rewrite the snapshot after an intended change.
+// Also checks the argv against DockerConditions.
+
+const snapshotPath = path.join(__dirname, 'dockerArgv.snapshot.json');
+const updateSnapshot = !!process.env.DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT;
+const repoRoot = path.join(__dirname, '..', '..');
+
+type Responder = (cmd: string, args: string[]) => { stdout?: string; code?: number } | undefined;
+
+const imageDetails: ImageDetails = {
+	Architecture: 'arm64',
+	Variant: 'v8',
+	Os: 'linux',
+	Config: {
+		User: 'root',
+		Env: null,
+		Labels: null,
+		Entrypoint: ['/docker-entrypoint.sh'],
+		Cmd: ['bash', '-l'],
+	},
+};
+
+function containerDetails(status: string, labels: Record<string, string>): ContainerDetails {
+	return {
+		Id: 'c1',
+		Created: '2026-01-01T00:00:00Z',
+		State: { Status: status, StartedAt: '' },
+		Config: { User: 'root', Env: null, Labels: labels },
+		NetworkSettings: { Ports: {} },
+	};
+}
+
+// DockerConditions as values, checked at compile time to have the same keys and conditions.
+const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<DockerConditions[Key], true>> } = {
+	'version --format': { notWslc: true },
+	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
+	'buildx build': { buildkit: true },
+	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
+	'run --sig-proxy': { notWslc: true },
+	'run -a': { notWslc: true },
+	'run -v': { wslc: true },
+	'run --userns': { podman: true, linux: true },
+	'run --gpus': { gpu: true },
+	'run --init': { notWslc: true },
+	'run --privileged': { notWslc: true },
+	'run --cap-add': { notWslc: true },
+	'run --security-opt': { notWslc: true },
+	'events': { notWslc: true },
+	'events --format {{json .}}': { notPodman: true },
+	'events --format json': { podman: true },
+	'ps --format': { featuresTest: true },
+};
+
+// Whether the arguments after the Docker CLI's path include the command, option or value of a DockerConditions key.
+function sends(args: string[], key: string) {
+	const start = args.findIndex(arg => dockerCommands.has(arg));
+	const length = args[start] === 'buildx' ? 2 : 1;
+	const [option, ...value] = key.split(' ').slice(length);
+	if (args.slice(start, start + length).join(' ') !== key.split(' ').slice(0, length).join(' ')) {
+		return false;
+	}
+	const rest = args.slice(start + length);
+	const joinedValue = value.join(' ');
+	return option === undefined
+		|| !value.length && rest.some(arg => arg === option || arg.startsWith(`${option}=`))
+		|| rest.some((arg, i) => arg === `${option}=${joinedValue}` || arg === option && rest[i + 1] === joinedValue);
+}
+
+function labelRecord(labels: string[]) {
+	return Object.fromEntries(labels.map(label => label.split('=', 2)));
+}
+
+const dockerCommands = new Set(['-v', 'build', 'buildx', 'events', 'exec', 'info', 'inspect', 'ps', 'pull', 'rm', 'run', 'start', 'stop', 'tag', 'version']);
+
+function defaultResponse(cmd: string, args: string[], labels: Record<string, string>, containerStatus: string): { stdout?: string; code?: number } {
+	if (cmd === 'getenforce') {
+		return { stdout: 'Enforcing\n' };
+	}
+	const command = args.find(arg => dockerCommands.has(arg));
+	if (command === 'inspect') {
+		return { stdout: JSON.stringify([args.includes('container') ? containerDetails(containerStatus, labels) : imageDetails]) };
+	}
+	if (command === 'ps') {
+		return { stdout: 'c1\n' };
+	}
+	if (command === 'events') {
+		return { stdout: JSON.stringify({ status: 'start', id: 'c1', Actor: { Attributes: labels } }) + '\n' };
+	}
+	if (command === 'info') {
+		return { stdout: args.some(arg => arg.includes('nvidia')) ? 'map[nvidia-container-runtime]\n' : 'true\n' };
+	}
+	if (command === 'buildx') {
+		return { stdout: 'github.com/docker/buildx v0.12.1 30feaa1\n' };
+	}
+	if (command === 'version') {
+		return { stdout: '28.0.0\n' };
+	}
+	if (command === '-v') {
+		return { stdout: 'Docker version 28.0.0, build abc\n' };
+	}
+	return {};
+}
+
+describe('Docker argv snapshot', function () {
+	this.timeout(60 * 1000);
+
+	let root: string;
+	let workspace: string;
+	const actual: Record<string, string[][]> = {};
+	let expected: Record<string, string[][]> = {};
+	// The conditions that hold for the parameters of the current scenario.
+	let environment = new Set<DockerCondition>();
+	const sent = new Set<keyof DockerConditions>();
+
+	before(async () => {
+		// Forward slashes keep the paths valid on Windows when joined with path.posix by the fake Linux host.
+		root = (await fs.mkdtemp(path.join(os.tmpdir(), 'devcontainers-argv-'))).replace(/\\/g, '/');
+		workspace = `${root}/workspace`;
+		await fs.mkdir(`${workspace}/.devcontainer/local-feature`, { recursive: true });
+		await fs.writeFile(`${workspace}/.devcontainer/Dockerfile`, 'FROM ubuntu:latest AS dev\nRUN echo hello\n');
+		await fs.writeFile(`${workspace}/.devcontainer/local-feature/devcontainer-feature.json`, JSON.stringify({ id: 'local-feature', version: '1.0.0', options: { flavor: { type: 'string', default: 'plain' } } }));
+		await fs.writeFile(`${workspace}/.devcontainer/local-feature/install.sh`, '#!/bin/sh\necho installed\n');
+		const cacheFolder = `${root}/tmp/devcontainercli-user`;
+		await fs.mkdir(cacheFolder, { recursive: true });
+		await fs.writeFile(`${cacheFolder}/control-manifest.json`, JSON.stringify({ disallowedFeatures: [{ featureIdPrefix: 'ghcr.io/example/disallowed' }], featureAdvisories: [] }));
+		expected = updateSnapshot ? {} : JSON.parse(await fs.readFile(snapshotPath, 'utf8'));
+	});
+
+	after(async () => {
+		if (root) {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+		if (updateSnapshot) {
+			const entries = Object.keys(actual).sort().map(name => `\t${JSON.stringify(name)}: [\n${actual[name].map(argv => `\t\t${JSON.stringify(argv)}`).join(',\n')}\n\t]`);
+			await fs.writeFile(snapshotPath, `{\n${entries.join(',\n')}\n}\n`);
+		}
+	});
+
+	function normalize(value: string) {
+		const escapedRoot = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		return value
+			.replace(new RegExp(escapedRoot, 'gi'), '<root>')
+			.replace(/container-features\/([^/\s]+)-\d+/g, 'container-features/$1-<time>')
+			.replace(/[0-9a-f]{64}/g, '<hash>');
+	}
+
+	function createHost(options: { respond?: Responder; labels?: string[]; containerStatus?: string } = {}) {
+		const calls: string[][] = [];
+		const labels = labelRecord(options.labels || []);
+		const respond = (cmd: string, args: string[]) => options.respond?.(cmd, args) || defaultResponse(cmd, args, labels, options.containerStatus || 'running');
+		const exec: ExecFunction = async params => {
+			const args = params.args || [];
+			calls.push(['exec', params.cmd, ...args]);
+			const { stdout = '', code = 0 } = respond(params.cmd, args);
+			const out = new PassThrough();
+			const err = new PassThrough();
+			return {
+				stdin: new PassThrough(), stdout: out, stderr: err,
+				exit: new Promise(resolve => setImmediate(() => {
+					out.end(Buffer.from(stdout));
+					err.end();
+					resolve({ code, signal: null });
+				})),
+				terminate: async () => { },
+			};
+		};
+		const ptyExec: PtyExecFunction = async params => {
+			const args = params.args || [];
+			calls.push(['pty', params.cmd, ...args]);
+			const { code = 0 } = respond(params.cmd, args);
+			return {
+				onData: () => ({ dispose() { } }),
+				resize() { },
+				exit: new Promise(resolve => setImmediate(() => resolve({ code, signal: undefined }))),
+				terminate: async () => { },
+			};
+		};
+		const cliHost: CLIHost = {
+			type: 'local',
+			platform: 'linux',
+			arch: 'x64',
+			exec,
+			ptyExec,
+			cwd: workspace,
+			env: {},
+			path: path.posix,
+			homedir: async () => `${root}/home`,
+			tmpdir: async () => `${root}/tmp`,
+			isFile: async filepath => (await fs.stat(filepath).catch(() => undefined))?.isFile() || false,
+			isFolder: async filepath => (await fs.stat(filepath).catch(() => undefined))?.isDirectory() || false,
+			readFile: filepath => fs.readFile(filepath),
+			writeFile: (filepath, content) => fs.writeFile(filepath, content),
+			rename: (oldPath, newPath) => fs.rename(oldPath, newPath),
+			mkdirp: async dirpath => { await fs.mkdir(dirpath, { recursive: true }); },
+			readDir: dirpath => fs.readdir(dirpath),
+			getUsername: async () => 'user',
+			getuid: async () => 1000,
+			getgid: async () => 1001,
+			toCommonURI: async filepath => URI.file(filepath),
+			connect: () => { throw new Error('Not implemented.'); },
+		};
+		return { calls, cliHost };
+	}
+
+	function createParams(cliHost: CLIHost, overrides: Partial<DockerResolverParameters> = {}): DockerResolverParameters {
+		const common: ResolverParameters = {
+			computeExtensionHostEnv: false,
+			package: { name: '@devcontainers/cli', version: '0.0.0' },
+			containerDataFolder: undefined,
+			containerSystemDataFolder: undefined,
+			appRoot: undefined,
+			extensionPath: repoRoot,
+			sessionId: 'session',
+			sessionStart: new Date(0),
+			cliHost,
+			env: {},
+			cwd: workspace,
+			isLocalContainer: false,
+			dotfilesConfiguration: { repository: undefined, installCommand: undefined, targetPath: '' },
+			progress: () => { },
+			output: nullLog,
+			allowSystemConfigChange: false,
+			defaultUserEnvProbe: 'none',
+			lifecycleHook: createNullLifecycleHook(false, false, nullLog),
+			getLogLevel: () => LogLevel.Info,
+			onDidChangeLogLevel: () => ({ dispose() { } }),
+			loadNativeModule: async () => undefined,
+			allowInheritTTY: false,
+			shutdowns: [],
+			backgroundTasks: [],
+			persistedFolder: `${root}/persisted`,
+			remoteEnv: {},
+			buildxPlatform: undefined,
+			buildxPush: false,
+			buildxOutput: undefined,
+			buildxCacheTo: undefined,
+			skipFeatureAutoMapping: false,
+			skipPostAttach: false,
+			skipPersistingCustomizationsFromFeatures: false,
+			ociAuthDiagnostics: createOCIAuthDiagnostics(),
+		};
+		const params: DockerResolverParameters = {
+			common,
+			parsedAuthority: undefined,
+			dockerCLI: 'docker',
+			cliVariant: CLIVariant.Docker,
+			dockerComposeCLI: async () => { throw new Error('Not implemented.'); },
+			dockerEnv: {},
+			workspaceMountConsistencyDefault: 'cached',
+			gpuAvailability: 'none',
+			mountWorkspaceGitRoot: false,
+			mountGitWorktreeCommonDir: false,
+			updateRemoteUserUIDOnMacOS: false,
+			cacheMount: 'none',
+			userRepositoryConfigurationPaths: [],
+			additionalMounts: [],
+			updateRemoteUserUIDDefault: 'on',
+			additionalCacheFroms: [],
+			buildKitVersion: undefined,
+			dockerEngineVersion: { versionString: '28.0.0', versionMatch: '28.0.0' },
+			isTTY: false,
+			noLockfile: true,
+			buildxPlatform: undefined,
+			buildxPush: false,
+			additionalLabels: [],
+			buildxOutput: undefined,
+			buildxCacheTo: undefined,
+			buildPlatformInfo: { os: 'linux', arch: 'amd64' },
+			targetPlatformInfo: { os: 'linux', arch: 'amd64' },
+			...overrides,
+		};
+		// The fake host runs Linux with SELinux enabled, and reports an nvidia runtime for GPU detection.
+		environment.add('linux').add('selinux')
+			.add(params.cliVariant === CLIVariant.Podman ? 'podman' : 'notPodman')
+			.add(params.cliVariant === CLIVariant.Wslc ? 'wslc' : 'notWslc');
+		if (params.buildKitVersion) {
+			environment.add('buildkit');
+		}
+		if (params.gpuAvailability !== 'none') {
+			environment.add('gpu');
+		}
+		return params;
+	}
+
+	function toCLIParams(params: DockerResolverParameters): DockerCLIParameters {
+		return {
+			cliHost: params.common.cliHost,
+			dockerCLI: params.dockerCLI,
+			dockerArgs: params.dockerArgs,
+			dockerComposeCLI: params.dockerComposeCLI,
+			env: params.dockerEnv,
+			output: params.common.output,
+			buildPlatformInfo: params.buildPlatformInfo,
+			targetPlatformInfo: params.targetPlatformInfo,
+			ociAuthDiagnostics: params.common.ociAuthDiagnostics,
+		};
+	}
+
+	function substituted<T extends DevContainerFromImageConfig | DevContainerFromDockerfileConfig>(config: T): SubstitutedConfig<T> {
+		return { config, raw: config, substitute: value => value };
+	}
+
+	function configFilePath() {
+		return URI.file(`${workspace}/.devcontainer/devcontainer.json`);
+	}
+
+	const buildKit = { buildKitVersion: { versionString: 'github.com/docker/buildx v0.12.1 30feaa1', versionMatch: '0.12.1' } };
+
+	function check(name: string, calls: string[][]) {
+		const normalized = calls.map(argv => argv.map(normalize));
+		actual[name] = normalized;
+		if (!updateSnapshot) {
+			assert.deepStrictEqual(normalized, expected[name], `Docker argv of '${name}' changed. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to update the snapshot if intended.`);
+		}
+		for (const [, cmd, ...args] of calls) {
+			for (const key of Object.keys(conditions) as (keyof DockerConditions)[]) {
+				if (cmd === 'docker' && sends(args, key)) {
+					sent.add(key);
+					const missing = Object.keys(conditions[key]).filter(condition => !environment.has(condition as DockerCondition));
+					assert.deepStrictEqual(missing, [], `'${name}' sends '${key}' although these conditions don't hold.`);
+				}
+			}
+		}
+	}
+
+	function run(name: string, fn: () => Promise<string[][]>) {
+		it(name, async () => {
+			environment = new Set();
+			check(name, await fn());
+		});
+	}
+
+	run('dockerUtils queries', async () => {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost);
+		await inspectContainer(params, 'c1');
+		await inspectImage(params, 'image');
+		await listContainers(params);
+		await listContainers(params, true, ['a=b', 'c=d']);
+		await removeContainer(params, 'c1');
+		await (await getEvents(params, CLIVariant.Docker, { container: ['c1'], event: ['destroy'] })).exit;
+		await (await getEvents(createParams(cliHost, { cliVariant: CLIVariant.Podman }), CLIVariant.Podman, { event: ['start'] })).exit;
+		await dockerBuildKitVersion(params);
+		await dockerEngineVersion(params, CLIVariant.Docker);
+		await dockerEngineVersion(params, CLIVariant.Wslc);
+		await lookupCLIVariant(toExecParameters(params));
+		return calls;
+	});
+
+	run('dockerUtils with --docker-arg prefix', async () => {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, { dockerArgs: ['--context', 'remote'] });
+		await listContainers(params, true, ['a=b']);
+		await inspectImage(params, 'image');
+		await removeContainer(params, 'c1');
+		return calls;
+	});
+
+	run('exec', async () => {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost);
+		const command = { cmd: 'sh', args: ['-c', 'echo "$A"', ''], env: { A: 'a b', B: '' }, cwd: '/workspaces/project', output: nullLog };
+		await (await dockerExecFunction(params, 'c1', 'vscode')(command)).exit;
+		await (await dockerExecFunction(params, 'c1', undefined)({ cmd: 'id', output: nullLog })).exit;
+		const pty = await dockerPtyExecFunction(params, 'c1', 'root', async <T>() => ({} as T), false);
+		await (await pty(command)).exit;
+		const fallback = await dockerPtyExecFunction(params, 'c1', 'root', async () => undefined, false);
+		await (await fallback(command)).exit;
+		return calls;
+	});
+
+	const runLabels = ['devcontainer.local_folder=/home/user/project', 'devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json'];
+	const runMounts: Mount[] = [{ type: 'bind', source: '/host/cache', target: '/cache' }];
+
+	function runConfig(runArgs: string[]): DevContainerFromImageConfig {
+		return {
+			image: 'ubuntu',
+			configFilePath: configFilePath(),
+			appPort: [3000, '127.0.0.1:4000:4000'],
+			runArgs,
+			hostRequirements: { gpu: 'optional' },
+		};
+	}
+
+	function mergedRunConfig(overrideCommand: boolean) {
+		return {
+			containerEnv: { LANG: 'C.UTF-8', GREETING: 'hello world' },
+			init: true,
+			privileged: true,
+			capAdd: ['SYS_PTRACE'],
+			securityOpt: ['seccomp=unconfined'],
+			mounts: [{ type: 'volume', source: 'cache-volume', target: '/volume' }, 'type=bind,source=/host/data,target=/data'],
+			entrypoints: ['/usr/local/share/docker-init.sh'],
+			overrideCommand,
+			remoteUser: 'vscode',
+		} as MergedDevContainerConfig;
+	}
+
+	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none') {
+		const { calls, cliHost } = createHost({ labels: runLabels });
+		const params = createParams(cliHost, { cliVariant, gpuAvailability, additionalMounts: runMounts });
+		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand), 'vsc-project-image', runLabels,
+			'type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached',
+			'type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig',
+			async () => imageDetails, 'node', { 'devcontainer.metadata': '[{"remoteUser":"vscode"}]' });
+		return calls;
+	}
+
+	run('run Docker', () => spawn(CLIVariant.Docker, ['--network=host', '-u', 'runuser'], true, 'none'));
+	run('run Docker with GPU detection and image command', () => spawn(CLIVariant.Docker, [], false, 'detect'));
+	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
+	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
+	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
+
+	function dockerfileConfig(features?: Record<string, {}>): DevContainerFromDockerfileConfig {
+		return {
+			configFilePath: configFilePath(),
+			build: {
+				dockerfile: 'Dockerfile',
+				context: '..',
+				target: 'dev',
+				args: { VARIANT: 'jammy', EMPTY: '' },
+				cacheFrom: ['ghcr.io/example/cache:1', 'ghcr.io/example/cache:2'],
+				options: ['--add-host=host.docker.internal:host-gateway', '--network', 'host'],
+			},
+			features,
+		};
+	}
+
+	async function buildDockerfile(overrides: Partial<DockerResolverParameters>, config = dockerfileConfig(), imageNames?: string[]) {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, overrides);
+		await buildNamedImageAndExtend(params, substituted(config), {}, false, imageNames);
+		return calls;
+	}
+
+	run('build Dockerfile', () => buildDockerfile({ additionalCacheFroms: ['ghcr.io/example/extra-cache'] }));
+	run('build Dockerfile without cache', () => buildDockerfile({ buildNoCache: true }));
+	run('build Dockerfile with TTY', () => buildDockerfile({ isTTY: true }, { configFilePath: configFilePath(), dockerFile: 'Dockerfile' }));
+	run('build Dockerfile with BuildKit', () => buildDockerfile({ ...buildKit, additionalCacheFroms: ['ghcr.io/example/extra-cache'], buildxPlatform: 'linux/amd64,linux/arm64', buildxCacheTo: 'type=registry,ref=ghcr.io/example/cache:new' }, dockerfileConfig(), ['image-a', 'image-b']));
+	run('build Dockerfile with BuildKit push', () => buildDockerfile({ ...buildKit, buildxPush: true, buildxCacheTo: 'type=inline' }));
+	run('build Dockerfile with BuildKit output', () => buildDockerfile({ ...buildKit, buildxOutput: 'type=oci,dest=/tmp/image.tar', buildNoCache: true }));
+	run('build Dockerfile with Feature', () => buildDockerfile({}, dockerfileConfig({ './local-feature': {} })));
+	run('build Dockerfile with Feature and BuildKit', () => buildDockerfile(buildKit, dockerfileConfig({ './local-feature': {} })));
+	run('build Dockerfile with Feature and BuildKit on Podman', () => buildDockerfile({ ...buildKit, cliVariant: CLIVariant.Podman }, dockerfileConfig({ './local-feature': {} })));
+
+	function imageConfig(features?: Record<string, {}>): DevContainerFromImageConfig {
+		return { configFilePath: configFilePath(), image: 'mcr.microsoft.com/devcontainers/base:ubuntu', features };
+	}
+
+	async function extend(overrides: Partial<DockerResolverParameters>, config: DevContainerFromImageConfig, canAddLabelsToContainer: boolean, imageNames?: string[]) {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, overrides);
+		await buildNamedImageAndExtend(params, substituted(config), {}, canAddLabelsToContainer, imageNames);
+		return calls;
+	}
+
+	run('tag image', () => extend({}, imageConfig(), true, ['image-a', 'image-b']));
+	run('tag image with TTY', () => extend({ isTTY: true }, imageConfig(), true, ['image-a']));
+	run('extend image', () => extend({ additionalLabels: ['a=b'], buildNoCache: true }, imageConfig(), false));
+	run('extend image with BuildKit', () => extend({ ...buildKit, additionalCacheFroms: ['ghcr.io/example/extra-cache'], buildxPlatform: 'linux/arm64', buildxCacheTo: 'type=local,dest=/tmp/cache' }, imageConfig(), false, ['image-a', 'image-b']));
+	run('extend image with BuildKit push', () => extend({ ...buildKit, buildxPush: true, buildNoCache: true, isTTY: true }, imageConfig(), false));
+	run('extend image with BuildKit output', () => extend({ ...buildKit, buildxOutput: 'type=docker' }, imageConfig(), false));
+	run('extend image with Feature', () => extend({}, imageConfig({ './local-feature': {} }), true));
+	run('extend image with Feature and BuildKit', () => extend(buildKit, imageConfig({ './local-feature': {} }), true));
+
+	async function updateUID(cliVariant: CLIVariant, imageName: string, isTTY: boolean) {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, { cliVariant, isTTY });
+		await updateRemoteUserUID(params, { remoteUser: 'vscode' } as MergedDevContainerConfig, imageName, async () => imageDetails, undefined);
+		return calls;
+	}
+
+	run('update UID', () => updateUID(CLIVariant.Docker, 'vsc-project-image', false));
+	run('update UID on Podman with TTY', () => updateUID(CLIVariant.Podman, 'vsc-project-image', true));
+
+	run('pull image', async () => {
+		const { calls, cliHost } = createHost({
+			respond: (_cmd, args) => args[0] === 'inspect' && !calls.some(call => call[2] === 'pull') ? { code: 1 } : undefined,
+		});
+		// The image name can't be parsed, so the registry is not contacted before pulling.
+		await inspectDockerImage(createParams(cliHost), 'Not A Valid Image', true);
+		return calls;
+	});
+
+	run('start existing container', async () => {
+		const labels = ['devcontainer.local_folder=/home/user/project'];
+		const { calls, cliHost } = createHost({
+			labels,
+			containerStatus: 'exited',
+			respond: (_cmd, args) => args[0] === 'exec' ? { code: 1 } : undefined,
+		});
+		const params = createParams(cliHost);
+		const config = imageConfig();
+		await assert.rejects(openDockerfileDevContainer(params, substituted(config), { workspaceFolder: '/workspaces/project', workspaceMount: undefined, additionalMountString: undefined }, labels, {}));
+		return calls;
+	});
+
+	run('stop container with disallowed Feature', async () => {
+		const labels = ['devcontainer.local_folder=/home/user/project'];
+		const { calls, cliHost } = createHost({ labels });
+		const params = toCLIParams(createParams(cliHost));
+		await assert.rejects(ensureNoDisallowedFeatures(params, imageConfig({ 'ghcr.io/example/disallowed:1': {} }), {}, labels));
+		return calls;
+	});
+
+	it('sends each conditional command, option and value in some scenario', () => {
+		const featuresTestOnly = (Object.keys(conditions) as (keyof DockerConditions)[]).filter(key => 'featuresTest' in conditions[key]);
+		assert.deepStrictEqual(Object.keys(conditions).filter(key => !sent.has(key as keyof DockerConditions)), featuresTestOnly);
+	});
+});

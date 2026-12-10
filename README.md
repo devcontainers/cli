@@ -144,6 +144,21 @@ The [example-usage](./example-usage) folder contains some simple shell scripts t
 - Use a dev container as your CI build environment to build an application (even if it is not deployed as a container)
 - Build a container image from a devcontainer.json file that includes [dev container features](https://containers.dev/implementors/features/#devcontainer-json-properties)
 
+## Docker CLI types
+
+The npm package includes `dist/spec-shutdown/dockerCLITypes.d.ts`, TypeScript types documenting the Docker CLI commands, options and fixed option values the CLI uses and the output it reads. A tool that stands in for the Docker CLI (`--docker-path`) can import them type-only and check at compile time that it handles everything the CLI uses:
+
+```ts
+import type { DockerOptionName } from '@devcontainers/cli/dist/spec-shutdown/dockerCLITypes.js';
+
+type Unhandled = Exclude<DockerOptionName<'run'>, '--sig-proxy' | '-a' | '-p' /* ... */>;
+const allHandled: [Unhandled] extends [never] ? true : Unhandled = true; // Fails to compile, naming any unhandled option.
+```
+
+The types also list the options the CLI passes as `name=value` (`DockerJoinedOptionName`) and the commands, options and values it only sends in some environments, e.g. only to Podman or only with BuildKit (`DockerConditions`, `DockerConditionsOf`), so a tool can leave out what its environment doesn't support. The output types (`ContainerDetails`, `ImageDetails`, `DockerEvent`) have the fields the CLI reads, as `readonly`.
+
+The types document the current usage and are not a stable API: entries are added and changed as the CLI's usage changes.
+
 ## Build from sources
 
 This repository has a [dev container configuration](https://github.com/devcontainers/cli/tree/main/.devcontainer), which you can use to ensure you have the right dependencies installed.

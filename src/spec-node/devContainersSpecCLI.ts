@@ -793,9 +793,9 @@ async function doBuild({
 			if (imageNames) {
 				// Future improvement: Compose 2.6.0 (released 2022-05-30) added `tags` to the compose file.
 				if (params.isTTY) {
-					await Promise.all(imageNames.map(imageName => dockerPtyCLI(params, 'tag', originalImageName, imageName)));
+					await Promise.all(imageNames.map(imageName => dockerPtyCLI(params, { command: 'tag', source: originalImageName, target: imageName })));
 				} else {
-					await Promise.all(imageNames.map(imageName => dockerCLI(params, 'tag', originalImageName, imageName)));
+					await Promise.all(imageNames.map(imageName => dockerCLI(params, { command: 'tag', source: originalImageName, target: imageName })));
 				}
 				imageNameResult = imageNames;
 			} else {

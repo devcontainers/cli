@@ -162,7 +162,6 @@ describe('getImageBuildInfo', () => {
 FROM ubuntu:latest as dev
 `;
         const details: ImageDetails = {
-            Id: '123',
             Config: {
                 User: 'imageUser',
                 Env: null,
@@ -192,7 +191,6 @@ USER dockerfileUserA
 USER dockerfileUserB
 `;
         const details: ImageDetails = {
-            Id: '123',
             Config: {
                 User: 'imageUser',
                 Env: null,
@@ -223,7 +221,6 @@ USER arm64_user
 FROM base-\${TARGETARCH}
 `;
         const details: ImageDetails = {
-            Id: '123',
             Config: {
                 User: 'imageUser',
                 Env: null,

@@ -7,7 +7,8 @@
 import { createContainerProperties, startEventSeen, ResolverResult, getTunnelInformation, getDockerfilePath, getDockerContextPath, DockerResolverParameters, isDockerFileConfig, uriToWSLFsPath, WorkspaceConfiguration, getFolderImageName, inspectDockerImage, logUMask, SubstitutedConfig, checkDockerSupportForGPU, isBuildKitImagePolicyError, isBuildxCacheToInline } from './utils';
 import { ContainerProperties, setupInContainer, ResolverProgress, ResolverParameters } from '../spec-common/injectHeadless';
 import { ContainerError, toErrorText } from '../spec-common/errors';
-import { ContainerDetails, listContainers, DockerCLIParameters, inspectContainers, dockerCLI, dockerPtyCLI, toPtyExecParameters, ImageDetails, toExecParameters, removeContainer, CLIVariant } from '../spec-shutdown/dockerUtils';
+import { ContainerDetails, listContainers, DockerCLIParameters, inspectContainers, dockerCLI, dockerPtyCLI, toPtyExecParameters, ImageDetails, toExecParameters, removeContainer, CLIVariant, userArgs } from '../spec-shutdown/dockerUtils';
+import { CheckedInvocation, CheckedOption, commandWhen, optionWhen } from '../spec-shutdown/dockerConditions';
 import { DevContainerConfig, DevContainerFromDockerfileConfig, DevContainerFromImageConfig } from '../spec-configuration/configuration';
 import { LogLevel, Log, makeLog } from '../spec-utils/log';
 import { extendImage, getExtendImageBuildInfo, updateRemoteUserUID } from './containerFeatures';
@@ -150,7 +151,9 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 	const extendImageBuildInfo = await getExtendImageBuildInfo(buildParams, configWithRaw, baseName, imageBuildInfo, undefined, additionalFeatures, false);
 
 	let finalDockerfilePath = dockerfilePath;
-	const additionalBuildArgs: string[] = [];
+	const featureBuildContexts: CheckedOption<'buildx build'>[] = [];
+	const featureBuildArgs: CheckedOption<'build'>[] = [];
+	const featureSecurityOptions: CheckedOption<'buildx build'>[] = [];
 	if (extendImageBuildInfo?.featureBuildInfo) {
 		const { featureBuildInfo } = extendImageBuildInfo;
 		// We add a '# syntax' line at the start, so strip out any existing line
@@ -164,73 +167,68 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 
 		// track additional build args to include below
 		for (const buildContext in featureBuildInfo.buildKitContexts) {
-			additionalBuildArgs.push('--build-context', `${buildContext}=${featureBuildInfo.buildKitContexts[buildContext]}`);
+			featureBuildContexts.push(['--build-context', `${buildContext}=${featureBuildInfo.buildKitContexts[buildContext]}`]);
 		}
 		for (const buildArg in featureBuildInfo.buildArgs) {
-			additionalBuildArgs.push('--build-arg', `${buildArg}=${featureBuildInfo.buildArgs[buildArg]}`);
+			featureBuildArgs.push(['--build-arg', `${buildArg}=${featureBuildInfo.buildArgs[buildArg]}`]);
 		}
 
-		for (const securityOpt of featureBuildInfo.securityOpts) {
-			additionalBuildArgs.push('--security-opt', securityOpt);
-		}
+		featureSecurityOptions.push(...featureBuildInfo.securityOptions);
 	}
 
-	const args: string[] = [];
 	if (!buildParams.buildKitVersion &&
 		(buildParams.buildxPlatform || buildParams.buildxPush)) {
 		throw new ContainerError({ description: '--platform or --push require BuildKit enabled.', data: { fileWithError: dockerfilePath } });
 	}
+	const buildxOptions: CheckedOption<'buildx build'>[] = [];
 	if (buildParams.buildKitVersion) {
-		args.push('buildx', 'build');
 		if (buildParams.buildxPlatform) {
 			output.write('Setting BuildKit platform(s): ' + buildParams.buildxPlatform, LogLevel.Trace);
-			args.push('--platform', buildParams.buildxPlatform);
+			buildxOptions.push(['--platform', buildParams.buildxPlatform]);
 		}
 		if (buildParams.buildxPush) {
-			args.push('--push');
+			buildxOptions.push(['--push']);
 		} else {
 			if (buildParams.buildxOutput) { 
-				args.push('--output', buildParams.buildxOutput);
+				buildxOptions.push(['--output', buildParams.buildxOutput]);
 			} else {
-				args.push('--load'); // (short for --output=docker, i.e. load into normal 'docker images' collection)
+				buildxOptions.push(['--load']); // (short for --output=docker, i.e. load into normal 'docker images' collection)
 			}
 		}
 		if (buildParams.buildxCacheTo) {
-			args.push('--cache-to', buildParams.buildxCacheTo);
+			buildxOptions.push(['--cache-to', buildParams.buildxCacheTo]);
 		}
 		if (!isBuildxCacheToInline(buildParams.buildxCacheTo)) {
-			args.push('--build-arg', 'BUILDKIT_INLINE_CACHE=1');
+			buildxOptions.push(['--build-arg', 'BUILDKIT_INLINE_CACHE=1']);
 		}
-	} else {
-		args.push('build');
 	}
-	args.push('-f', finalDockerfilePath);
+	const options: CheckedOption<'build'>[] = [['-f', finalDockerfilePath]];
 
-	baseImageNames.map(imageName => args.push('-t', imageName));
+	baseImageNames.map(imageName => options.push(['-t', imageName]));
 
 	const target = extendImageBuildInfo?.featureBuildInfo ? extendImageBuildInfo.featureBuildInfo.overrideTarget : config.build?.target;
 	if (target) {
-		args.push('--target', target);
+		options.push(['--target', target]);
 	}
 	if (noCache) {
-		args.push('--no-cache');
+		options.push(['--no-cache']);
 		// `docker build --pull` pulls local image: https://github.com/devcontainers/cli/issues/60
 		if (buildParams.buildKitVersion || !extendImageBuildInfo) {
-			args.push('--pull');
+			options.push(['--pull']);
 		}
 	} else {
 		const configCacheFrom = config.build?.cacheFrom;
 		if (buildParams.additionalCacheFroms.length || (configCacheFrom && (configCacheFrom === 'string' || configCacheFrom.length))) {
 			await logUMask(buildParams);
 		}
-		buildParams.additionalCacheFroms.forEach(cacheFrom => args.push('--cache-from', cacheFrom));
+		buildParams.additionalCacheFroms.forEach(cacheFrom => options.push(['--cache-from', cacheFrom]));
 		if (config.build && config.build.cacheFrom) {
 			if (typeof config.build.cacheFrom === 'string') {
-				args.push('--cache-from', config.build.cacheFrom);
+				options.push(['--cache-from', config.build.cacheFrom]);
 			} else {
 				for (let index = 0; index < config.build.cacheFrom.length; index++) {
 					const cacheFrom = config.build.cacheFrom[index];
-					args.push('--cache-from', cacheFrom);
+					options.push(['--cache-from', cacheFrom]);
 				}
 			}
 		}
@@ -238,22 +236,22 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 	const buildArgs = config.build?.args;
 	if (buildArgs) {
 		for (const key in buildArgs) {
-			args.push('--build-arg', `${key}=${buildArgs[key]}`);
+			options.push(['--build-arg', `${key}=${buildArgs[key]}`]);
 		}
 	}
-	const buildOptions = config.build?.options;
-	if (buildOptions?.length) {
-		args.push(...buildOptions);
-	}
-	args.push(...additionalBuildArgs);
-	args.push(await uriToWSLFsPath(getDockerContextPath(cliHost, config), cliHost));
+	const buildOptions = userArgs(config.build?.options);
+	const context = await uriToWSLFsPath(getDockerContextPath(cliHost, config), cliHost);
+	// Features only have build contexts and security options with BuildKit.
+	const invocation: CheckedInvocation = buildParams.buildKitVersion
+		? commandWhen({ buildKit: buildParams.buildKitVersion }, { command: 'buildx build', options: [...buildxOptions, ...options], userArgs: buildOptions, optionsAfterUserArgs: [...featureBuildContexts, ...featureBuildArgs, ...featureSecurityOptions], context })
+		: { command: 'build', options, userArgs: buildOptions, optionsAfterUserArgs: featureBuildArgs, context };
 	try {
 		if (buildParams.isTTY) {
 			const infoParams = { ...toPtyExecParameters(buildParams), output: makeLog(output, LogLevel.Info) };
-			await dockerPtyCLI(infoParams, ...args);
+			await dockerPtyCLI(infoParams, invocation);
 		} else {
 			const infoParams = { ...toExecParameters(buildParams), output: makeLog(output, LogLevel.Info), print: 'continuous' as 'continuous' };
-			await dockerCLI(infoParams, ...args);
+			await dockerCLI(infoParams, invocation);
 		}
 	} catch (err) {
 		if (isBuildKitImagePolicyError(err)) {
@@ -308,7 +306,7 @@ async function startExistingContainer(params: DockerResolverParameters, labels: 
 		const starting = 'Starting container';
 		const start = common.output.start(starting);
 		const infoParams = { ...toExecParameters(params), output: makeLog(common.output, LogLevel.Info), print: 'continuous' as 'continuous' };
-		await dockerCLI(infoParams, 'start', container.Id);
+		await dockerCLI(infoParams, { command: 'start', container: container.Id });
 		common.output.stop(starting, start);
 		let startedContainer = await findDevContainer(params, labels);
 		if (!startedContainer) {
@@ -325,11 +323,12 @@ export async function findDevContainer(params: DockerCLIParameters | DockerResol
 }
 
 export async function extraRunArgs(common: ResolverParameters, params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig) {
-	const extraArguments: string[] = [];
+	const extraArguments: CheckedOption<'run'>[] = [];
 	if (config.hostRequirements?.gpu) {
-		if (await checkDockerSupportForGPU(params)) {
+		const gpu = await checkDockerSupportForGPU(params);
+		if (gpu) {
 			common.output.write(`GPU support found, add GPU flags to docker call.`);
-			extraArguments.push('--gpus', 'all');
+			extraArguments.push(optionWhen({ gpu }, 'run', ['--gpus', 'all']));
 		} else {
 			if (config.hostRequirements?.gpu !== 'optional') {
 				common.output.write('No GPU support found yet a GPU was required - consider marking it as "optional"', LogLevel.Warning);
@@ -345,49 +344,45 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 
 	const appPort = config.appPort;
 	const exposedPorts = typeof appPort === 'number' || typeof appPort === 'string' ? [appPort] : appPort || [];
-	const exposed = (<string[]>[]).concat(...exposedPorts.map(port => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]));
+	const exposed = exposedPorts.map((port): CheckedOption<'run'> => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]);
 
-	const cwdMount = workspaceMount ? (params.cliVariant === CLIVariant.Wslc ? convertMountToVolume(workspaceMount) : ['--mount', workspaceMount]) : [];
-	const additionalMount = additionalMountString ? (params.cliVariant === CLIVariant.Wslc ? convertMountToVolume(additionalMountString) : ['--mount', additionalMountString]) : [];
+	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, workspaceMount) : ['--mount', workspaceMount]] : [];
+	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, additionalMountString) : ['--mount', additionalMountString]] : [];
 
 	const envObj = mergedConfig.containerEnv || {};
 	const containerEnv = Object.keys(envObj)
-		.reduce((args, key) => {
-			args.push('-e', `${key}=${envObj[key]}`);
-			return args;
-		}, [] as string[]);
+		.map((key): CheckedOption<'run'> => ['-e', `${key}=${envObj[key]}`]);
 
-	const containerUserArgs = containerUser ? ['-u', containerUser] : [];
+	const containerUserArgs: CheckedOption<'run'>[] = containerUser ? [['-u', containerUser]] : [];
 
-	const featureArgs: string[] = [];
+	const notWslc = params.cliVariant !== CLIVariant.Wslc ? { variant: params.cliVariant } : undefined;
+	const featureArgs: CheckedOption<'run'>[] = [];
 	// wslc does not support --init, --privileged, --cap-add, or --security-opt
-	if (params.cliVariant !== CLIVariant.Wslc) {
+	if (notWslc) {
 		if (mergedConfig.init) {
-			featureArgs.push('--init');
+			featureArgs.push(optionWhen(notWslc, 'run', ['--init']));
 		}
 		if (mergedConfig.privileged) {
-			featureArgs.push('--privileged');
+			featureArgs.push(optionWhen(notWslc, 'run', ['--privileged']));
 		}
 		for (const cap of mergedConfig.capAdd || []) {
-			featureArgs.push('--cap-add', cap);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--cap-add', cap]));
 		}
 		for (const securityOpt of mergedConfig.securityOpt || []) {
-			featureArgs.push('--security-opt', securityOpt);
+			featureArgs.push(optionWhen(notWslc, 'run', ['--security-opt', securityOpt]));
 		}
 	}
 
-	const featureMounts = ([] as string[]).concat(
-		...[
-			...mergedConfig.mounts || [],
-			...params.additionalMounts,
-		].map(m => {
-			const mountArgs = generateMountCommand(m);
-			return params.cliVariant === CLIVariant.Wslc ? convertMountArgsToVolume(mountArgs) : mountArgs;
-		})
-	);
+	const featureMounts = [
+		...mergedConfig.mounts || [],
+		...params.additionalMounts,
+	].map((m): CheckedOption<'run'> => {
+		const mountOption = generateMountCommand(m);
+		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, mountOption[1]) : mountOption;
+	});
 
 	const customEntrypoints = mergedConfig.entrypoints || [];
-	const entrypoint = ['--entrypoint', '/bin/sh'];
+	const entrypoint: CheckedOption<'run'> = ['--entrypoint', '/bin/sh'];
 	const cmd = ['-c', `echo Container started
 trap "exit 0" 15
 ${customEntrypoints.join('\n')}
@@ -400,25 +395,30 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 		cmd.push(...details.Config.Cmd || []);
 	}
 
-	const args = [
-		'run',
-		...(params.cliVariant === CLIVariant.Wslc ? [] : ['--sig-proxy=false', '-a', 'STDOUT', '-a', 'STDERR']),
-		...exposed,
-		...cwdMount,
-		...additionalMount,
-		...featureMounts,
-		...getLabels(labels),
-		...containerEnv,
-		...containerUserArgs,
-		...await getPodmanArgs(params, config, mergedConfig, imageDetails),
-		...(config.runArgs || []),
-		...(await extraRunArgs(common, params, config) || []),
-		...featureArgs,
-		...entrypoint,
-		...Object.keys(extraLabels).map(key => ['-l', `${key}=${extraLabels[key]}`]).flat(),
-		imageName,
-		...cmd
-	];
+	const invocation: CheckedInvocation = {
+		command: 'run',
+		options: [
+			...(notWslc ? [optionWhen(notWslc, 'run', ['--sig-proxy', 'false']), optionWhen(notWslc, 'run', ['-a', 'STDOUT']), optionWhen(notWslc, 'run', ['-a', 'STDERR'])] : []),
+			...exposed,
+			...cwdMount,
+			...additionalMount,
+			...featureMounts,
+			...getLabels(labels),
+			...containerEnv,
+			...containerUserArgs,
+			...await getPodmanArgs(params, config, mergedConfig, imageDetails),
+		],
+		// runArgs can override the options above, the options below override runArgs.
+		userArgs: userArgs(config.runArgs),
+		optionsAfterUserArgs: [
+			...(await extraRunArgs(common, params, config) || []),
+			...featureArgs,
+			entrypoint,
+			...Object.keys(extraLabels).map((key): CheckedOption<'run'> => ['-l', `${key}=${extraLabels[key]}`]),
+		],
+		image: imageName,
+		args: cmd,
+	};
 
 	let cancel: () => void;
 	const canceled = new Promise<void>((_, reject) => cancel = reject);
@@ -428,30 +428,31 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 	const start = common.output.start(text);
 
 	const infoParams = { ...toPtyExecParameters(params), output: makeLog(params.common.output, LogLevel.Info) };
-	const result = dockerPtyCLI(infoParams, ...args);
+	const result = dockerPtyCLI(infoParams, invocation);
 	result.then(cancel!, cancel!);
 
 	await started;
 	common.output.stop(text, start);
 }
 
-async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>): Promise<string[]> {
+async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>): Promise<CheckedOption<'run'>[]> {
 	if (params.cliVariant === CLIVariant.Podman && params.common.cliHost.platform === 'linux') {
-		const args = ['--security-opt', 'label=disable'];
+		const podmanOnLinux = { variant: params.cliVariant, platform: params.common.cliHost.platform };
+		const options: CheckedOption<'run'>[] = [optionWhen(podmanOnLinux, 'run', ['--security-opt', 'label=disable'])];
 		const hasIdMapping = (config.runArgs || []).some(arg => /--[ug]idmap(=|$)/.test(arg));
 		if (!hasIdMapping) {
 			const remoteUser = mergedConfig.remoteUser || findUserArg(config.runArgs) || (await imageDetails()).Config.User || 'root';
 			if (remoteUser !== 'root' && remoteUser !== '0') {
-				args.push('--userns=keep-id');
+				options.push(optionWhen(podmanOnLinux, 'run', ['--userns', 'keep-id']));
 			}
 		}
-		return args;
+		return options;
 	}
 	return [];
 }
 
 // Convert a --mount string (e.g., "type=bind,source=/a,target=/b,consistency=cached") to -v syntax for wslc.
-function convertMountToVolume(mountStr: string): string[] {
+function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mountStr: string): CheckedOption<'run'> {
 	const parts = new Map(mountStr.split(',').map(p => {
 		const eq = p.indexOf('=');
 		return eq === -1 ? [p, ''] : [p.substring(0, eq), p.substring(eq + 1)];
@@ -459,27 +460,17 @@ function convertMountToVolume(mountStr: string): string[] {
 	const source = parts.get('source') || parts.get('src') || '';
 	const target = parts.get('target') || parts.get('dst') || parts.get('destination') || '';
 	if (source && target) {
-		return ['-v', `${source}:${target}`];
+		return optionWhen(wslc, 'run', ['-v', `${source}:${target}`]);
 	}
 	if (target) {
-		return ['-v', target];
+		return optionWhen(wslc, 'run', ['-v', target]);
 	}
 	// Fallback: pass as --mount and let the runtime handle it.
 	return ['--mount', mountStr];
 }
 
-// Convert --mount args array (e.g., ['--mount', 'type=bind,...']) to -v syntax for wslc.
-function convertMountArgsToVolume(args: string[]): string[] {
-	if (args.length === 2 && args[0] === '--mount') {
-		return convertMountToVolume(args[1]);
-	}
-	return args;
-}
-
-function getLabels(labels: string[]): string[] {
-	let result: string[] = [];
-	labels.forEach(each => result.push('-l', each));
-	return result;
+function getLabels(labels: string[]): CheckedOption<'run'>[] {
+	return labels.map(each => ['-l', each]);
 }
 
 function getLabelsAsRecord(labels: string[]): Record<string, string> {

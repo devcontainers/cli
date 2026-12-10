@@ -1,0 +1,14 @@
+{
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"composite": false,
+		"declaration": true,
+		"emitDeclarationOnly": true,
+		"sourceMap": false,
+		"rootDir": "../src",
+		"outDir": "../dist"
+	},
+	"files": [
+		"../src/spec-shutdown/dockerCLITypes.ts"
+	]
+}

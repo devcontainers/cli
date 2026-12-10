@@ -18,7 +18,7 @@ import { LogLevel, LogDimensions, toErrorText, createCombinedLog, createTerminal
 import { dockerComposeCLIConfig } from './dockerCompose';
 import { Mount } from '../spec-configuration/containerFeaturesConfiguration';
 import { getPackageConfig, PackageConfiguration } from '../spec-utils/product';
-import { dockerBuildKitVersion, dockerEngineVersion, lookupCLIVariant, CLIVariant } from '../spec-shutdown/dockerUtils';
+import { dockerBuildKitVersion, dockerEngineVersion, lookupCLIVariant } from '../spec-shutdown/dockerUtils';
 import { Event } from '../spec-utils/event';
 
 
@@ -236,7 +236,7 @@ export async function createDockerParams(options: ProvisionOptions, disposables:
 		buildPlatformInfo,
 		targetPlatformInfo,
 		ociAuthDiagnostics: common.ociAuthDiagnostics,
-	}, { useSimpleVersion: cliVariant === CLIVariant.Wslc });	
+	}, cliVariant);	
 
 	return {
 		common,
