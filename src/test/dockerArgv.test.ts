@@ -410,24 +410,24 @@ describe('Docker argv snapshot', function () {
 		};
 	}
 
-	function mergedRunConfig(overrideCommand: boolean) {
+	function mergedRunConfig(overrideCommand: boolean, mounts: (Mount | string)[] = [{ type: 'volume', source: 'cache-volume', target: '/volume' }, 'type=bind,source=/host/data,target=/data']) {
 		return {
 			containerEnv: { LANG: 'C.UTF-8', GREETING: 'hello world' },
 			init: true,
 			privileged: true,
 			capAdd: ['SYS_PTRACE'],
 			securityOpt: ['seccomp=unconfined'],
-			mounts: [{ type: 'volume', source: 'cache-volume', target: '/volume' }, 'type=bind,source=/host/data,target=/data'],
+			mounts,
 			entrypoints: ['/usr/local/share/docker-init.sh'],
 			overrideCommand,
 			remoteUser: 'vscode',
 		} as MergedDevContainerConfig;
 	}
 
-	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none') {
+	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none', mounts?: (Mount | string)[]) {
 		const { calls, cliHost } = createHost({ labels: runLabels });
 		const params = createParams(cliHost, { cliVariant, gpuAvailability, additionalMounts: runMounts });
-		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand), 'vsc-project-image', runLabels,
+		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand, mounts), 'vsc-project-image', runLabels,
 			'type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached',
 			'type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig',
 			async () => imageDetails, 'node', { 'devcontainer.metadata': '[{"remoteUser":"vscode"}]' });
@@ -439,6 +439,7 @@ describe('Docker argv snapshot', function () {
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
+	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', ['type=bind,source=/host/a,target=/a,readonly', 'type=bind,src=/host/b,dst=/b,ro=true', 'type=volume,source=vol,target=/c,readonly=false']));
 
 	it('assumes no GPU when GPU detection fails', async () => {
 		// WSLc only supports json and table formats.

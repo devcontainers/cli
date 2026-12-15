@@ -123,6 +123,10 @@
 		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
 		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","cache-volume:/volume","-v","/host/data:/data","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--cpus","2","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
 	],
+	"run WSLc with read-only mounts": [
+		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
+		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","/host/a:/a:ro","-v","/host/b:/b:ro","-v","vol:/c","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
 	"start existing container": [
 		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
 		["exec","docker","inspect","--type","container","c1"],

@@ -456,7 +456,10 @@ function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mount
 	const source = parts.get('source') || parts.get('src') || '';
 	const target = parts.get('target') || parts.get('dst') || parts.get('destination') || '';
 	if (source && target) {
-		return optionWhen(wslc, 'run', ['-v', `${source}:${target}`]);
+		// Docker parses the value of readonly with Go's strconv.ParseBool, an omitted value means true.
+		const readonly = parts.get('readonly') ?? parts.get('ro');
+		const mode = readonly !== undefined && ['', '1', 't', 'T', 'true', 'TRUE', 'True'].includes(readonly) ? ':ro' : '';
+		return optionWhen(wslc, 'run', ['-v', `${source}:${target}${mode}`]);
 	}
 	if (target) {
 		return optionWhen(wslc, 'run', ['-v', target]);
