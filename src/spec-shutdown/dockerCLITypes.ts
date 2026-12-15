@@ -379,6 +379,8 @@ export type DockerCondition = 'podman' | 'notPodman' | 'wslc' | 'notWslc' | 'lin
 export type DockerConditions = Conditions<{
 	/** WSL containers get `docker version` without `--format`. */
 	'version --format': 'notWslc';
+	/** WSL containers have no buildx. */
+	'buildx version': 'notWslc';
 	'info -f {{.Host.Security.SELinuxEnabled}}': 'podman' | 'linux' | 'selinux' | 'buildkit';
 	'buildx build': 'buildkit';
 	'buildx build --security-opt': 'podman' | 'linux' | 'selinux';

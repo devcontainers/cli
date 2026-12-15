@@ -60,6 +60,7 @@ function containerDetails(status: string, labels: Record<string, string>): Conta
 // DockerConditions as values, checked at compile time to have the same keys and conditions.
 const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<DockerConditions[Key], true>> } = {
 	'version --format': { notWslc: true },
+	'buildx version': { notWslc: true },
 	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
 	'buildx build': { buildkit: true },
 	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
@@ -368,7 +369,8 @@ describe('Docker argv snapshot', function () {
 		await removeContainer(params, 'c1');
 		await (await getEvents(params, CLIVariant.Docker, { container: ['c1'], event: ['destroy'] })).exit;
 		await (await getEvents(createParams(cliHost, { cliVariant: CLIVariant.Podman }), CLIVariant.Podman, { event: ['start'] })).exit;
-		await dockerBuildKitVersion(params);
+		await dockerBuildKitVersion(params, CLIVariant.Docker);
+		assert.strictEqual(await dockerBuildKitVersion(params, CLIVariant.Wslc), undefined);
 		await dockerEngineVersion(params, CLIVariant.Docker);
 		await dockerEngineVersion(params, CLIVariant.Wslc);
 		await lookupCLIVariant(toExecParameters(params));

@@ -221,7 +221,7 @@ describe('Docker argument prefixes', () => {
 
 	it('prefixes all Docker version probes', async () => {
 		const { calls, params } = recordingHost('Docker 28.0.0');
-		assert.strictEqual((await dockerBuildKitVersion(params))?.versionMatch, '28.0.0');
+		assert.strictEqual((await dockerBuildKitVersion(params, CLIVariant.Docker))?.versionMatch, '28.0.0');
 		assert.strictEqual((await dockerEngineVersion(params, CLIVariant.Docker))?.versionMatch, '28.0.0');
 		assert.strictEqual(await lookupCLIVariant(toExecParameters(params)), CLIVariant.Docker);
 		assert.deepStrictEqual(calls.map(call => call.args), [

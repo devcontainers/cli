@@ -228,13 +228,17 @@ export async function getEvents(params: DockerCLIParameters | PartialExecParamet
 	return p;
 }
 
-export async function dockerBuildKitVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters): Promise<{ versionString: string; versionMatch?: string } | undefined> {
+export async function dockerBuildKitVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, variant: CLIVariant): Promise<{ versionString: string; versionMatch?: string } | undefined> {
+	// WSL containers have no buildx.
+	if (variant === CLIVariant.Wslc) {
+		return undefined;
+	}
 	try {
 		const execParams = {
 			...toExecParameters(params),
 			print: true,
 		};
-		const result = await dockerCLI(execParams, { command: 'buildx version' });
+		const result = await dockerCLI(execParams, commandWhen({ variant }, { command: 'buildx version' }));
 		const versionString = result.stdout.toString();
 		const versionMatch = versionString.match(/(?<major>[0-9]+)\.(?<minor>[0-9]+)\.(?<patch>[0-9]+)/);
 		if (!versionMatch) {
