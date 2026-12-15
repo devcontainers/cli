@@ -442,7 +442,21 @@ describe('Docker argv snapshot', function () {
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
-	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', ['type=bind,source=/host/a,target=/a,readonly', 'type=bind,src=/host/b,dst=/b,ro=true', 'type=volume,source=vol,target=/c,readonly=false']));
+	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', [
+		'type=bind,source=/host/a,target=/a,readonly',
+		'type=bind,src=/host/b,dst=/b,ro=true',
+		'type=volume,source=vol,target=/c,readonly=false',
+		'type=bind,Source=/host/d,Target=/d,ReadOnly=TRUE',
+		'type=bind,source=/host/e,target=/e,readonly=false,ro=1',
+		'type=bind,source=/host/f,target=/f,ro,readonly=0',
+	]));
+
+	it('rejects WSLc mounts that cannot stay read-only', async () => {
+		const invalid = 'type=bind,source=/host/a,target=/a,readonly=tru';
+		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [invalid]), { description: `Invalid value for readonly: 'tru' in mount: ${invalid}` });
+		const anonymous = 'type=volume,target=/data,readonly';
+		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [anonymous]), { description: `Read-only mounts without a source are not supported with WSL containers: ${anonymous}` });
+	});
 
 	it('assumes no GPU when GPU detection fails', async () => {
 		// WSLc only supports json and table formats.

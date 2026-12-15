@@ -453,23 +453,52 @@ async function getPodmanArgs(params: DockerResolverParameters, config: DevContai
 
 // Convert a --mount string (e.g., "type=bind,source=/a,target=/b,consistency=cached") to -v syntax for wslc.
 function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mountStr: string): CheckedOption<'run'> {
-	const parts = new Map(mountStr.split(',').map(p => {
-		const eq = p.indexOf('=');
-		return eq === -1 ? [p, ''] : [p.substring(0, eq), p.substring(eq + 1)];
-	}));
-	const source = parts.get('source') || parts.get('src') || '';
-	const target = parts.get('target') || parts.get('dst') || parts.get('destination') || '';
+	// Parse like Docker: keys are case-insensitive and later fields override earlier ones.
+	let source = '';
+	let target = '';
+	let readonly = false;
+	for (const field of mountStr.split(',')) {
+		const eq = field.indexOf('=');
+		const key = (eq === -1 ? field : field.substring(0, eq)).toLowerCase();
+		const value = eq === -1 ? undefined : field.substring(eq + 1);
+		switch (key) {
+			case 'source':
+			case 'src':
+				source = value || '';
+				break;
+			case 'target':
+			case 'dst':
+			case 'destination':
+				target = value || '';
+				break;
+			case 'readonly':
+			case 'ro':
+				readonly = value === undefined || parseGoBool(key, value, mountStr);
+				break;
+		}
+	}
 	if (source && target) {
-		// Docker parses the value of readonly with Go's strconv.ParseBool, an omitted value means true.
-		const readonly = parts.get('readonly') ?? parts.get('ro');
-		const mode = readonly !== undefined && ['', '1', 't', 'T', 'true', 'TRUE', 'True'].includes(readonly) ? ':ro' : '';
-		return optionWhen(wslc, 'run', ['-v', `${source}:${target}${mode}`]);
+		return optionWhen(wslc, 'run', ['-v', `${source}:${target}${readonly ? ':ro' : ''}`]);
 	}
 	if (target) {
+		if (readonly) {
+			throw new ContainerError({ description: `Read-only mounts without a source are not supported with WSL containers: ${mountStr}` });
+		}
 		return optionWhen(wslc, 'run', ['-v', target]);
 	}
 	// Fallback: pass as --mount and let the runtime handle it.
 	return ['--mount', mountStr];
+}
+
+// Like Go's strconv.ParseBool, which Docker uses for --mount values.
+function parseGoBool(key: string, value: string, mountStr: string) {
+	if (['1', 't', 'T', 'true', 'TRUE', 'True'].includes(value)) {
+		return true;
+	}
+	if (['0', 'f', 'F', 'false', 'FALSE', 'False'].includes(value)) {
+		return false;
+	}
+	throw new ContainerError({ description: `Invalid value for ${key}: '${value}' in mount: ${mountStr}` });
 }
 
 function getLabels(labels: string[]): CheckedOption<'run'>[] {
