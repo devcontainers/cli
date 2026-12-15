@@ -108,10 +108,10 @@ describe('Container inspect', () => {
 		});
 	});
 
-	it('preserves WSLC metadata without nested ports and ignores top-level mappings', async () => {
+	it('reads WSLC top-level port mappings', async () => {
 		const raw = { ...container, Ports: bindings };
 		assert.deepStrictEqual(await inspectContainer(inspectParams([raw]), container.Id), {
-			...container, Ports: [],
+			...container, Ports: [{ IP: '127.0.0.1', PrivatePort: 8080, PublicPort: 18080, Type: 'tcp' }],
 		});
 	});
 });

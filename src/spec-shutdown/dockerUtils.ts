@@ -18,7 +18,7 @@ export type { ImageDetails };
 
 /** The container details of `docker inspect` with the published ports. */
 export interface ContainerDetails extends DockerContainerDetails {
-	/** Computed from `NetworkSettings.Ports`. */
+	/** Computed from `NetworkSettings.Ports`, or from the top-level `Ports` with WSLc. */
 	Ports: {
 		IP: string;
 		PrivatePort: number;
@@ -26,6 +26,9 @@ export interface ContainerDetails extends DockerContainerDetails {
 		Type: string;
 	}[];
 }
+
+/** WSLc reports the port mappings in a top-level `Ports` instead of `NetworkSettings.Ports`. */
+type InspectedContainer = DockerContainerDetails & { readonly Ports?: DockerContainerDetails['NetworkSettings']['Ports'] };
 
 export interface DockerCLIParameters {
 	cliHost: CLIHost;
@@ -83,15 +86,15 @@ export async function inspectContainer(params: DockerCLIParameters | PartialExec
 }
 
 export async function inspectContainers(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, ids: string[]): Promise<ContainerDetails[]> {
-	const results = await inspect<ContainerDetails>(params, 'container', ids);
-	for (const result of results) {
-		result.Ports = [];
-		const rawPorts = result.NetworkSettings.Ports;
+	const results = await inspect<InspectedContainer>(params, 'container', ids);
+	return results.map(result => {
+		const Ports: ContainerDetails['Ports'] = [];
+		const rawPorts = result.NetworkSettings.Ports || result.Ports;
 		for (const privatePortAndType in rawPorts) {
 			const [PrivatePort, Type] = privatePortAndType.split('/');
 			for (const targetPort of rawPorts[privatePortAndType] || []) {
 				const { HostIp: IP, HostPort: PublicPort } = targetPort;
-				result.Ports.push({
+				Ports.push({
 					IP,
 					PrivatePort: parseInt(PrivatePort),
 					PublicPort: parseInt(PublicPort),
@@ -99,8 +102,8 @@ export async function inspectContainers(params: DockerCLIParameters | PartialExe
 				});
 			}
 		}
-	}
-	return results;
+		return { ...result, Ports };
+	});
 }
 
 export async function inspectImage(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, id: string): Promise<ImageDetails> {
