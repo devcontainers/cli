@@ -14,6 +14,9 @@
 		},
 		{
 			"path": "./src/spec-utils"
+		},
+		{
+			"path": "./src/test"
 		}
 	],
 	"files": []

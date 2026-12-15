@@ -298,10 +298,10 @@ describe('Docker argument prefixes', () => {
 describe('Docker argument parsing', function () {
 	this.timeout(30000);
 	const cli = path.resolve(__dirname, '../spec-node/devContainersSpecCLI.ts');
-	const project = path.resolve(__dirname, 'tsconfig.json');
+	const tsRegister = path.resolve(__dirname, '../../build/ts-register.js');
 	function parse(args: string[]) {
 		const script = `
-			require(${JSON.stringify(require.resolve('ts-node'))}).register({ project: ${JSON.stringify(project)}, transpileOnly: true });
+			require(${JSON.stringify(tsRegister)});
 			const yargsPath = ${JSON.stringify(require.resolve('yargs'))};
 			const original = require(yargsPath);
 			require.cache[yargsPath].exports = (...args) => {

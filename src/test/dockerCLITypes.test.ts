@@ -8,7 +8,7 @@ import type { ContainerDetails, DockerCommand, DockerConditionsOf, DockerEvent, 
 import { CheckedInvocation, CheckedOption, commandWhen, DockerEnvironmentConditions, optionWhen } from '../spec-shutdown/dockerConditions';
 import { CLIVariant } from '../spec-shutdown/dockerUtils';
 
-// Compile-time checks of dockerCLITypes.ts as a tool standing in for the Docker CLI would use them (ts-node type-checks this file).
+// Compile-time checks of dockerCLITypes.ts as a tool standing in for the Docker CLI would use them (`yarn type-check` type-checks this file).
 
 // `true` when all options are handled, otherwise the unhandled options.
 type Covered<All, Handled> = [Exclude<All, Handled>] extends [never] ? true : Exclude<All, Handled>;

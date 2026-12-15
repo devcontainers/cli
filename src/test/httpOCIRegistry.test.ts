@@ -604,7 +604,7 @@ describe('OCI registry authentication', () => {
 		try {
 			const { stdout } = await execFileAsync(process.execPath, [
 				'-r',
-				'ts-node/register',
+				join(__dirname, '..', '..', 'build', 'ts-register.js'),
 				join(__dirname, 'httpOCIRegistryRefreshTokenClient.ts'),
 			], {
 				cwd: join(__dirname, '..', '..'),
@@ -615,7 +615,6 @@ describe('OCI registry authentication', () => {
 					NODE_EXTRA_CA_CERTS: certificatePath,
 					TEST_REGISTRY: registry,
 					TEST_TOKEN_PORT: `${tokenPort}`,
-					TS_NODE_PROJECT: join(__dirname, 'tsconfig.json'),
 				},
 			});
 			const result = JSON.parse(stdout);
