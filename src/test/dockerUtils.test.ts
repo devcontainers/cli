@@ -114,6 +114,13 @@ describe('Container inspect', () => {
 			...container, Ports: [{ IP: '127.0.0.1', PrivatePort: 8080, PublicPort: 18080, Type: 'tcp' }],
 		});
 	});
+
+	it('defaults a missing WSLC image config', async () => {
+		const image = { Id: 'image', Architecture: 'amd64', Os: 'linux' };
+		const Config = { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null };
+		assert.deepStrictEqual(await inspectImage(inspectParams([image]), image.Id), { ...image, Config });
+		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config: null }]), image.Id), { ...image, Config });
+	});
 });
 
 describe('Docker argument prefixes', () => {

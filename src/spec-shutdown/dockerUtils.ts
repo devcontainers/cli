@@ -107,7 +107,12 @@ export async function inspectContainers(params: DockerCLIParameters | PartialExe
 }
 
 export async function inspectImage(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, id: string): Promise<ImageDetails> {
-	return (await inspect<ImageDetails>(params, 'image', [id]))[0];
+	const [image] = await inspect<Omit<ImageDetails, 'Config'> & { readonly Config?: ImageDetails['Config'] | null }>(params, 'image', [id]);
+	if (image && !image.Config) {
+		// WSLc's image config is optional.
+		return { ...image, Config: { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null } };
+	}
+	return image as ImageDetails;
 }
 
 async function inspect<T>(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, type: 'container' | 'image', ids: string[]): Promise<T[]> {
