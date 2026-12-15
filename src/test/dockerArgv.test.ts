@@ -19,7 +19,7 @@ import { updateRemoteUserUID } from '../spec-node/containerFeatures';
 import { ensureNoDisallowedFeatures } from '../spec-node/disallowedFeatures';
 import { MergedDevContainerConfig } from '../spec-node/imageMetadata';
 import { buildNamedImageAndExtend, openDockerfileDevContainer, spawnDevContainer } from '../spec-node/singleContainer';
-import { DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
+import { checkDockerSupportForGPU, DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
 import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
 import { ContainerDetails, DockerCondition, DockerConditions, ImageDetails } from '../spec-shutdown/dockerCLITypes';
 import { LogLevel, nullLog } from '../spec-utils/log';
@@ -438,6 +438,13 @@ describe('Docker argv snapshot', function () {
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
+
+	it('assumes no GPU when GPU detection fails', async () => {
+		// WSLc only supports json and table formats.
+		const { calls, cliHost } = createHost({ respond: (_cmd, args) => args[0] === 'info' ? { code: 1 } : undefined });
+		assert.strictEqual(await checkDockerSupportForGPU(createParams(cliHost, { cliVariant: CLIVariant.Wslc, gpuAvailability: 'detect' })), false);
+		assert.deepStrictEqual(calls, [['exec', 'docker', 'info', '-f', '{{.Runtimes.nvidia}}']]);
+	});
 
 	function dockerfileConfig(features?: Record<string, {}>): DevContainerFromDockerfileConfig {
 		return {

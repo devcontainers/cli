@@ -270,9 +270,14 @@ export async function checkDockerSupportForGPU(params: DockerResolverParameters)
 	if (params.gpuAvailability === 'none') {
 		return false;
 	}
-	const result = await dockerCLI(params, { command: 'info', options: [['-f', '{{.Runtimes.nvidia}}']] });
-	const runtimeFound = result.stdout.includes('nvidia-container-runtime');
-	return runtimeFound;
+	try {
+		const result = await dockerCLI(params, { command: 'info', options: [['-f', '{{.Runtimes.nvidia}}']] });
+		return result.stdout.includes('nvidia-container-runtime');
+	} catch (err) {
+		// Not every Docker-compatible CLI supports this template (e.g. WSLc, Podman).
+		params.common.output.write(`Could not detect GPU support: ${err?.message || err}. Use '--gpu-availability all' to enable GPU support.`, LogLevel.Warning);
+		return false;
+	}
 }
 
 export function isBuildKitImagePolicyError(err: any): boolean {
