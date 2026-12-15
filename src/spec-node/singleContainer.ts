@@ -457,7 +457,7 @@ function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mount
 	let source = '';
 	let target = '';
 	let readonly = false;
-	for (const field of mountStr.split(',')) {
+	for (const field of splitMountFields(mountStr)) {
 		const eq = field.indexOf('=');
 		const key = (eq === -1 ? field : field.substring(0, eq)).toLowerCase();
 		const value = eq === -1 ? undefined : field.substring(eq + 1);
@@ -488,6 +488,48 @@ function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mount
 	}
 	// Fallback: pass as --mount and let the runtime handle it.
 	return ['--mount', mountStr];
+}
+
+// Like Go's encoding/csv, which Docker uses to split --mount values into fields.
+function splitMountFields(mountStr: string) {
+	const malformed = () => new ContainerError({ description: `Malformed quotes in mount: ${mountStr}` });
+	const fields: string[] = [];
+	let i = 0;
+	while (true) {
+		let field = '';
+		if (mountStr[i] === '"') {
+			i++;
+			while (true) {
+				const quote = mountStr.indexOf('"', i);
+				if (quote === -1) {
+					throw malformed();
+				}
+				field += mountStr.substring(i, quote);
+				i = quote + 1;
+				if (mountStr[i] !== '"') {
+					break;
+				}
+				field += '"';
+				i++;
+			}
+			if (i < mountStr.length && mountStr[i] !== ',') {
+				throw malformed();
+			}
+		} else {
+			const comma = mountStr.indexOf(',', i);
+			const end = comma === -1 ? mountStr.length : comma;
+			field = mountStr.substring(i, end);
+			if (field.includes('"')) {
+				throw malformed();
+			}
+			i = end;
+		}
+		fields.push(field);
+		if (i >= mountStr.length) {
+			return fields;
+		}
+		i++;
+	}
 }
 
 // Like Go's strconv.ParseBool, which Docker uses for --mount values.

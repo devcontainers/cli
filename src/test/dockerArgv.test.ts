@@ -449,6 +449,8 @@ describe('Docker argv snapshot', function () {
 		'type=bind,Source=/host/d,Target=/d,ReadOnly=TRUE',
 		'type=bind,source=/host/e,target=/e,readonly=false,ro=1',
 		'type=bind,source=/host/f,target=/f,ro,readonly=0',
+		'type=bind,"source=/host/g,h",target=/g,"readonly"',
+		'type=bind,"source=/host/""i""",target=/i',
 	]));
 
 	it('rejects WSLc mounts that cannot stay read-only', async () => {
@@ -456,6 +458,9 @@ describe('Docker argv snapshot', function () {
 		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [invalid]), { description: `Invalid value for readonly: 'tru' in mount: ${invalid}` });
 		const anonymous = 'type=volume,target=/data,readonly';
 		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [anonymous]), { description: `Read-only mounts without a source are not supported with WSL containers: ${anonymous}` });
+		for (const malformed of ['type=bind,source=/host/a,target=/a,read"only', 'type=bind,source=/host/a,target=/a,"readonly', 'type=bind,source=/host/a,target=/a,"readonly"x']) {
+			await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [malformed]), { description: `Malformed quotes in mount: ${malformed}` });
+		}
 	});
 
 	it('assumes no GPU when GPU detection fails', async () => {
