@@ -22,7 +22,7 @@ import { buildNamedImageAndExtend, openDockerfileDevContainer, spawnDevContainer
 import { checkDockerSupportForGPU, DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
 import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
 import { ContainerDetails, DockerCondition, DockerConditions, ImageDetails } from '../spec-shutdown/dockerCLITypes';
-import { LogLevel, nullLog } from '../spec-utils/log';
+import { Log, LogLevel, nullLog } from '../spec-utils/log';
 
 // Records the argv of the Docker CLI invocations of representative configurations and compares them with
 // dockerArgv.snapshot.json. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to rewrite the snapshot after an intended change.
@@ -427,9 +427,10 @@ describe('Docker argv snapshot', function () {
 		} as MergedDevContainerConfig;
 	}
 
-	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none', mounts?: (Mount | string)[]) {
+	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none', mounts?: (Mount | string)[], output = nullLog) {
 		const { calls, cliHost } = createHost({ labels: runLabels });
 		const params = createParams(cliHost, { cliVariant, gpuAvailability, additionalMounts: runMounts });
+		params.common.output = output;
 		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand, mounts), 'vsc-project-image', runLabels,
 			'type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached',
 			'type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig',
@@ -451,13 +452,20 @@ describe('Docker argv snapshot', function () {
 		'type=bind,source=/host/f,target=/f,ro,readonly=0',
 		'type=bind,"source=/host/g,h",target=/g,"readonly"',
 		'type=bind,"source=/host/""i""",target=/i',
+		'type=volume,target=/data,readonly',
 	]));
 
-	it('rejects WSLc mounts that cannot stay read-only', async () => {
+	it('warns when a WSLc read-only mount without a source becomes writable', async () => {
+		const warnings: string[] = [];
+		const output: Log = { ...nullLog, write: (text, level) => level === LogLevel.Warning && warnings.push(text) };
+		const anonymous = 'type=volume,target=/data,readonly';
+		await spawn(CLIVariant.Wslc, [], true, 'none', [anonymous], output);
+		assert.deepStrictEqual(warnings, [`Mounting writable, WSL containers do not support read-only mounts without a source: ${anonymous}`]);
+	});
+
+	it('rejects invalid WSLc mounts', async () => {
 		const invalid = 'type=bind,source=/host/a,target=/a,readonly=tru';
 		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [invalid]), { description: `Invalid value for readonly: 'tru' in mount: ${invalid}` });
-		const anonymous = 'type=volume,target=/data,readonly';
-		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [anonymous]), { description: `Read-only mounts without a source are not supported with WSL containers: ${anonymous}` });
 		for (const malformed of ['type=bind,source=/host/a,target=/a,read"only', 'type=bind,source=/host/a,target=/a,"readonly', 'type=bind,source=/host/a,target=/a,"readonly"x']) {
 			await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [malformed]), { description: `Malformed quotes in mount: ${malformed}` });
 		}

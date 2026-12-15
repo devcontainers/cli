@@ -346,8 +346,8 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 	const exposedPorts = typeof appPort === 'number' || typeof appPort === 'string' ? [appPort] : appPort || [];
 	const exposed = exposedPorts.map((port): CheckedOption<'run'> => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]);
 
-	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, workspaceMount) : ['--mount', workspaceMount]] : [];
-	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, additionalMountString) : ['--mount', additionalMountString]] : [];
+	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, workspaceMount) : ['--mount', workspaceMount]] : [];
+	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, additionalMountString) : ['--mount', additionalMountString]] : [];
 
 	const envObj = mergedConfig.containerEnv || {};
 	const containerEnv = Object.keys(envObj)
@@ -378,7 +378,7 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 		...params.additionalMounts,
 	].map((m): CheckedOption<'run'> => {
 		const mountOption = generateMountCommand(m);
-		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, mountOption[1]) : mountOption;
+		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, mountOption[1]) : mountOption;
 	});
 
 	const customEntrypoints = mergedConfig.entrypoints || [];
@@ -452,7 +452,7 @@ async function getPodmanArgs(params: DockerResolverParameters, config: DevContai
 }
 
 // Convert a --mount string (e.g., "type=bind,source=/a,target=/b,consistency=cached") to -v syntax for wslc.
-function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mountStr: string): CheckedOption<'run'> {
+function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, output: Log, mountStr: string): CheckedOption<'run'> {
 	// Parse like Docker: keys are case-insensitive and later fields override earlier ones.
 	let source = '';
 	let target = '';
@@ -482,7 +482,8 @@ function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mount
 	}
 	if (target) {
 		if (readonly) {
-			throw new ContainerError({ description: `Read-only mounts without a source are not supported with WSL containers: ${mountStr}` });
+			// -v can't make a volume without a source read-only. It is a new volume private to this container, so writable exposes no host or shared data.
+			output.write(`Mounting writable, WSL containers do not support read-only mounts without a source: ${mountStr}`, LogLevel.Warning);
 		}
 		return optionWhen(wslc, 'run', ['-v', target]);
 	}
