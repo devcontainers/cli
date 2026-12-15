@@ -382,6 +382,8 @@ export type DockerConditions = Conditions<{
 	'info -f {{.Host.Security.SELinuxEnabled}}': 'podman' | 'linux' | 'selinux' | 'buildkit';
 	'buildx build': 'buildkit';
 	'buildx build --security-opt': 'podman' | 'linux' | 'selinux';
+	/** Cache images are left out for WSL containers. */
+	'build --cache-from': 'notWslc';
 	'run --sig-proxy': 'notWslc';
 	'run -a': 'notWslc';
 	/** Instead of `--mount` for WSL containers. */

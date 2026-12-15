@@ -63,6 +63,7 @@ const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<Do
 	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
 	'buildx build': { buildkit: true },
 	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
+	'build --cache-from': { notWslc: true },
 	'run --sig-proxy': { notWslc: true },
 	'run -a': { notWslc: true },
 	'run -v': { wslc: true },
@@ -477,6 +478,7 @@ describe('Docker argv snapshot', function () {
 	run('build Dockerfile with Feature', () => buildDockerfile({}, dockerfileConfig({ './local-feature': {} })));
 	run('build Dockerfile with Feature and BuildKit', () => buildDockerfile(buildKit, dockerfileConfig({ './local-feature': {} })));
 	run('build Dockerfile with Feature and BuildKit on Podman', () => buildDockerfile({ ...buildKit, cliVariant: CLIVariant.Podman }, dockerfileConfig({ './local-feature': {} })));
+	run('build Dockerfile on WSLc', () => buildDockerfile({ cliVariant: CLIVariant.Wslc, additionalCacheFroms: ['ghcr.io/example/extra-cache'] }));
 
 	function imageConfig(features?: Record<string, {}>): DevContainerFromImageConfig {
 		return { configFilePath: configFilePath(), image: 'mcr.microsoft.com/devcontainers/base:ubuntu', features };

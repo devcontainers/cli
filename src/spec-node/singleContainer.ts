@@ -218,18 +218,14 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 		}
 	} else {
 		const configCacheFrom = config.build?.cacheFrom;
-		if (buildParams.additionalCacheFroms.length || (configCacheFrom && (configCacheFrom === 'string' || configCacheFrom.length))) {
-			await logUMask(buildParams);
-		}
-		buildParams.additionalCacheFroms.forEach(cacheFrom => options.push(['--cache-from', cacheFrom]));
-		if (config.build && config.build.cacheFrom) {
-			if (typeof config.build.cacheFrom === 'string') {
-				options.push(['--cache-from', config.build.cacheFrom]);
+		const cacheFroms = [...buildParams.additionalCacheFroms, ...(typeof configCacheFrom === 'string' ? (configCacheFrom ? [configCacheFrom] : []) : configCacheFrom || [])];
+		if (cacheFroms.length) {
+			const variant = buildParams.cliVariant;
+			if (variant !== CLIVariant.Wslc) {
+				await logUMask(buildParams);
+				cacheFroms.forEach(cacheFrom => options.push(optionWhen({ variant }, 'build', ['--cache-from', cacheFrom])));
 			} else {
-				for (let index = 0; index < config.build.cacheFrom.length; index++) {
-					const cacheFrom = config.build.cacheFrom[index];
-					options.push(['--cache-from', cacheFrom]);
-				}
+				output.write('Ignoring the cache images, WSL containers do not support --cache-from.', LogLevel.Warning);
 			}
 		}
 	}
