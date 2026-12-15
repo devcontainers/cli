@@ -63,6 +63,7 @@ const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<Do
 	'buildx version': { notWslc: true },
 	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
 	'buildx build': { buildkit: true },
+	'buildx build --push': { notPodman: true },
 	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
 	'build --cache-from': { notWslc: true },
 	'run --sig-proxy': { notWslc: true },
@@ -502,6 +503,13 @@ describe('Docker argv snapshot', function () {
 	run('extend image with BuildKit output', () => extend({ ...buildKit, buildxOutput: 'type=docker' }, imageConfig(), false));
 	run('extend image with Feature', () => extend({}, imageConfig({ './local-feature': {} }), true));
 	run('extend image with Feature and BuildKit', () => extend(buildKit, imageConfig({ './local-feature': {} }), true));
+
+	it('rejects --push with Podman', async () => {
+		const podmanPush = { ...buildKit, cliVariant: CLIVariant.Podman, buildxPush: true };
+		const description = `--push is not supported with Podman, push the image with 'podman push' instead.`;
+		await assert.rejects(buildDockerfile(podmanPush), { description });
+		await assert.rejects(extend(podmanPush, imageConfig(), false), { description });
+	});
 
 	async function updateUID(cliVariant: CLIVariant, imageName: string, isTTY: boolean) {
 		const { calls, cliHost } = createHost();

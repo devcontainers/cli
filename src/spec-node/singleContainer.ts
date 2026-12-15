@@ -187,7 +187,11 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 			buildxOptions.push(['--platform', buildParams.buildxPlatform]);
 		}
 		if (buildParams.buildxPush) {
-			buildxOptions.push(['--push']);
+			const variant = buildParams.cliVariant;
+			if (variant === CLIVariant.Podman) {
+				throw new ContainerError({ description: `--push is not supported with Podman, push the image with 'podman push' instead.`, data: { fileWithError: dockerfilePath } });
+			}
+			buildxOptions.push(optionWhen({ variant, buildKit: buildParams.buildKitVersion }, 'buildx build', ['--push']));
 		} else {
 			if (buildParams.buildxOutput) { 
 				buildxOptions.push(['--output', buildParams.buildxOutput]);
