@@ -82,9 +82,9 @@ describe('Container inspect', () => {
 		NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.2' } } },
 	};
 
-	function inspectParams(results: object[]): PartialExecParameters {
+	function inspectParams(results: object[], output = nullLog): PartialExecParameters {
 		return {
-			cmd: 'runtime', env: {}, output: nullLog,
+			cmd: 'runtime', env: {}, output,
 			exec: async () => {
 				const stdout = new PassThrough();
 				const stderr = new PassThrough();
@@ -108,11 +108,23 @@ describe('Container inspect', () => {
 		});
 	});
 
-	it('preserves WSLC metadata without nested ports and ignores top-level mappings', async () => {
+	it('reads WSLC top-level port mappings', async () => {
 		const raw = { ...container, Ports: bindings };
 		assert.deepStrictEqual(await inspectContainer(inspectParams([raw]), container.Id), {
-			...container, Ports: [],
+			...container, Ports: [{ IP: '127.0.0.1', PrivatePort: 8080, PublicPort: 18080, Type: 'tcp' }],
 		});
+	});
+
+	it('defaults a missing image config with a warning', async () => {
+		const warnings: string[] = [];
+		const output = { ...nullLog, write: (text: string, level?: LogLevel) => level === LogLevel.Warning && warnings.push(text) };
+		const image = { Id: 'image', Architecture: 'amd64', Os: 'linux' };
+		const Config = { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null };
+		assert.deepStrictEqual(await inspectImage(inspectParams([image], output), image.Id), { ...image, Config });
+		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config: null }], output), image.Id), { ...image, Config });
+		assert.deepStrictEqual(warnings, Array(2).fill(`The image config of ${image.Id} is missing, continuing without the image's user, environment variables and labels.`));
+		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config }], output), image.Id), { ...image, Config });
+		assert.strictEqual(warnings.length, 2);
 	});
 });
 
@@ -221,7 +233,7 @@ describe('Docker argument prefixes', () => {
 
 	it('prefixes all Docker version probes', async () => {
 		const { calls, params } = recordingHost('Docker 28.0.0');
-		assert.strictEqual((await dockerBuildKitVersion(params))?.versionMatch, '28.0.0');
+		assert.strictEqual((await dockerBuildKitVersion(params, CLIVariant.Docker))?.versionMatch, '28.0.0');
 		assert.strictEqual((await dockerEngineVersion(params, CLIVariant.Docker))?.versionMatch, '28.0.0');
 		assert.strictEqual(await lookupCLIVariant(toExecParameters(params)), CLIVariant.Docker);
 		assert.deepStrictEqual(calls.map(call => call.args), [

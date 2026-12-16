@@ -6,7 +6,7 @@
 import { CLIHost, runCommand, runCommandNoPty, ExecFunction, ExecParameters, Exec, PtyExecFunction, PtyExec, PtyExecParameters, plainExecAsPtyExec, PlatformInfo } from '../spec-common/commonUtils';
 import { toErrorText } from '../spec-common/errors';
 import * as ptyType from 'node-pty';
-import { Log, makeLog } from '../spec-utils/log';
+import { Log, LogLevel, makeLog } from '../spec-utils/log';
 import { Event } from '../spec-utils/event';
 import { escapeRegExCharacters } from '../spec-utils/strings';
 import { delay } from '../spec-common/async';
@@ -18,7 +18,7 @@ export type { ImageDetails };
 
 /** The container details of `docker inspect` with the published ports. */
 export interface ContainerDetails extends DockerContainerDetails {
-	/** Computed from `NetworkSettings.Ports`. */
+	/** Computed from `NetworkSettings.Ports`, or from the top-level `Ports` with WSLc. */
 	Ports: {
 		IP: string;
 		PrivatePort: number;
@@ -26,6 +26,9 @@ export interface ContainerDetails extends DockerContainerDetails {
 		Type: string;
 	}[];
 }
+
+/** WSLc reports the port mappings in a top-level `Ports` instead of `NetworkSettings.Ports`. */
+type InspectedContainer = DockerContainerDetails & { readonly Ports?: DockerContainerDetails['NetworkSettings']['Ports'] };
 
 export interface DockerCLIParameters {
 	cliHost: CLIHost;
@@ -83,15 +86,15 @@ export async function inspectContainer(params: DockerCLIParameters | PartialExec
 }
 
 export async function inspectContainers(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, ids: string[]): Promise<ContainerDetails[]> {
-	const results = await inspect<ContainerDetails>(params, 'container', ids);
-	for (const result of results) {
-		result.Ports = [];
-		const rawPorts = result.NetworkSettings.Ports;
+	const results = await inspect<InspectedContainer>(params, 'container', ids);
+	return results.map(result => {
+		const Ports: ContainerDetails['Ports'] = [];
+		const rawPorts = result.NetworkSettings.Ports || result.Ports;
 		for (const privatePortAndType in rawPorts) {
 			const [PrivatePort, Type] = privatePortAndType.split('/');
 			for (const targetPort of rawPorts[privatePortAndType] || []) {
 				const { HostIp: IP, HostPort: PublicPort } = targetPort;
-				result.Ports.push({
+				Ports.push({
 					IP,
 					PrivatePort: parseInt(PrivatePort),
 					PublicPort: parseInt(PublicPort),
@@ -99,12 +102,18 @@ export async function inspectContainers(params: DockerCLIParameters | PartialExe
 				});
 			}
 		}
-	}
-	return results;
+		return { ...result, Ports };
+	});
 }
 
 export async function inspectImage(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, id: string): Promise<ImageDetails> {
-	return (await inspect<ImageDetails>(params, 'image', [id]))[0];
+	const [image] = await inspect<Omit<ImageDetails, 'Config'> & { readonly Config?: ImageDetails['Config'] | null }>(params, 'image', [id]);
+	if (image && !image.Config) {
+		// WSLc's image config is optional, and Docker with the containerd image store has returned a null config (#992).
+		toExecParameters(params).output.write(`The image config of ${id} is missing, continuing without the image's user, environment variables and labels.`, LogLevel.Warning);
+		return { ...image, Config: { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null } };
+	}
+	return image as ImageDetails;
 }
 
 async function inspect<T>(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, type: 'container' | 'image', ids: string[]): Promise<T[]> {
@@ -225,13 +234,17 @@ export async function getEvents(params: DockerCLIParameters | PartialExecParamet
 	return p;
 }
 
-export async function dockerBuildKitVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters): Promise<{ versionString: string; versionMatch?: string } | undefined> {
+export async function dockerBuildKitVersion(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, variant: CLIVariant): Promise<{ versionString: string; versionMatch?: string } | undefined> {
+	// WSL containers have no buildx.
+	if (variant === CLIVariant.Wslc) {
+		return undefined;
+	}
 	try {
 		const execParams = {
 			...toExecParameters(params),
 			print: true,
 		};
-		const result = await dockerCLI(execParams, { command: 'buildx version' });
+		const result = await dockerCLI(execParams, commandWhen({ variant }, { command: 'buildx version' }));
 		const versionString = result.stdout.toString();
 		const versionMatch = versionString.match(/(?<major>[0-9]+)\.(?<minor>[0-9]+)\.(?<patch>[0-9]+)/);
 		if (!versionMatch) {

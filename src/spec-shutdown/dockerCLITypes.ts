@@ -379,9 +379,15 @@ export type DockerCondition = 'podman' | 'notPodman' | 'wslc' | 'notWslc' | 'lin
 export type DockerConditions = Conditions<{
 	/** WSL containers get `docker version` without `--format`. */
 	'version --format': 'notWslc';
+	/** WSL containers have no buildx. */
+	'buildx version': 'notWslc';
 	'info -f {{.Host.Security.SELinuxEnabled}}': 'podman' | 'linux' | 'selinux' | 'buildkit';
 	'buildx build': 'buildkit';
+	/** Podman's build has no `--push`, the CLI fails instead. */
+	'buildx build --push': 'notPodman';
 	'buildx build --security-opt': 'podman' | 'linux' | 'selinux';
+	/** Cache images are left out for WSL containers. */
+	'build --cache-from': 'notWslc';
 	'run --sig-proxy': 'notWslc';
 	'run -a': 'notWslc';
 	/** Instead of `--mount` for WSL containers. */

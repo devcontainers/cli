@@ -4,6 +4,10 @@
 		["exec","umask"],
 		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--cache-from","ghcr.io/example/extra-cache","--cache-from","ghcr.io/example/cache:1","--cache-from","ghcr.io/example/cache:2","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
 	],
+	"build Dockerfile on WSLc": [
+		["exec","docker","inspect","--type","image","ubuntu:latest"],
+		["exec","docker","build","-f","<root>/tmp/devcontainercli-user/container-features/0.0.0-<time>/Dockerfile-with-features","-t","vsc-workspace-<hash>","--target","dev_containers_target_stage","--build-arg","VARIANT=jammy","--build-arg","EMPTY=","--add-host=host.docker.internal:host-gateway","--network","host","--build-arg","_DEV_CONTAINERS_BASE_IMAGE=dev","<root>/workspace"]
+	],
 	"build Dockerfile with BuildKit": [
 		["exec","docker","inspect","--type","image","ubuntu:latest"],
 		["exec","umask"],
@@ -118,6 +122,10 @@
 	"run WSLc": [
 		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
 		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","cache-volume:/volume","-v","/host/data:/data","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--cpus","2","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run WSLc with read-only mounts": [
+		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
+		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","/host/a:/a:ro","-v","/host/b:/b:ro","-v","vol:/c","-v","/host/d:/d:ro","-v","/host/e:/e:ro","-v","/host/f:/f","-v","/host/g,h:/g:ro","-v","/host/\"i\":/i","-v","/data","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
 	],
 	"start existing container": [
 		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
