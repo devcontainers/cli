@@ -28,13 +28,10 @@
             "cwd": "${workspaceFolder}",
             "args": [
                 "-r",
-                "ts-node/register",
+                "./build/ts-register.js",
                 "--exit",
                 "src/test/*.test.ts"
             ],
-            "env": {
-                "TS_NODE_PROJECT": "src/test/tsconfig.json"
-            },
             "console": "integratedTerminal",
         }
     ]

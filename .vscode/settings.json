@@ -10,10 +10,7 @@
         ]
     },
     "mochaExplorer.files": "src/test/**/*.test.ts",
-    "mochaExplorer.require": "ts-node/register",
-    "mochaExplorer.env": {
-        "TS_NODE_PROJECT": "src/test/tsconfig.json"
-    },
+    "mochaExplorer.require": "./build/ts-register.js",
     "files.associations": {
         "devcontainer-features.json": "jsonc"
     },

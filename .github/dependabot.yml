@@ -20,6 +20,6 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"] # Keep Node 22 compatibility
       - dependency-name: "typescript"
-        update-types: ["version-update:semver-major"] # TypeScript 7 has no JS API yet (needed by typescript-eslint, ts-node, typescript-formatter)
+        update-types: ["version-update:semver-major"] # TypeScript 7 has no JS API yet (needed by typescript-eslint, typescript-formatter)
     schedule:
       interval: "weekly"
