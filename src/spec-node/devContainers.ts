@@ -212,6 +212,8 @@ export async function createDockerParams(options: ProvisionOptions, disposables:
 		}
 	})();
 
+	const cliVariant = await lookupCLIVariant({ exec: cliHost.exec, cmd: dockerPath, args: options.dockerArgs, env: cliHost.env, output });
+
 	const buildKitVersion = options.useBuildKit === 'never' ? undefined : (await dockerBuildKitVersion({
 		cliHost,
 		dockerCLI: dockerPath,
@@ -222,9 +224,7 @@ export async function createDockerParams(options: ProvisionOptions, disposables:
 		buildPlatformInfo,
 		targetPlatformInfo,
 		ociAuthDiagnostics: common.ociAuthDiagnostics,
-	}));
-
-	const cliVariant = await lookupCLIVariant({ exec: cliHost.exec, cmd: dockerPath, args: options.dockerArgs, env: cliHost.env, output });
+	}, cliVariant));
 
 	const dockerEngineVer = await dockerEngineVersion({
 		cliHost,

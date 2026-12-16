@@ -19,10 +19,10 @@ import { updateRemoteUserUID } from '../spec-node/containerFeatures';
 import { ensureNoDisallowedFeatures } from '../spec-node/disallowedFeatures';
 import { MergedDevContainerConfig } from '../spec-node/imageMetadata';
 import { buildNamedImageAndExtend, openDockerfileDevContainer, spawnDevContainer } from '../spec-node/singleContainer';
-import { DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
+import { checkDockerSupportForGPU, DockerResolverParameters, inspectDockerImage, SubstitutedConfig } from '../spec-node/utils';
 import { CLIVariant, DockerCLIParameters, dockerBuildKitVersion, dockerEngineVersion, dockerExecFunction, dockerPtyExecFunction, getEvents, inspectContainer, inspectImage, listContainers, lookupCLIVariant, removeContainer, toExecParameters } from '../spec-shutdown/dockerUtils';
 import { ContainerDetails, DockerCondition, DockerConditions, ImageDetails } from '../spec-shutdown/dockerCLITypes';
-import { LogLevel, nullLog } from '../spec-utils/log';
+import { Log, LogLevel, nullLog } from '../spec-utils/log';
 
 // Records the argv of the Docker CLI invocations of representative configurations and compares them with
 // dockerArgv.snapshot.json. Set DEVCONTAINERS_UPDATE_ARGV_SNAPSHOT=1 to rewrite the snapshot after an intended change.
@@ -60,9 +60,12 @@ function containerDetails(status: string, labels: Record<string, string>): Conta
 // DockerConditions as values, checked at compile time to have the same keys and conditions.
 const conditions: { readonly [Key in keyof DockerConditions]: Readonly<Record<DockerConditions[Key], true>> } = {
 	'version --format': { notWslc: true },
+	'buildx version': { notWslc: true },
 	'info -f {{.Host.Security.SELinuxEnabled}}': { podman: true, linux: true, selinux: true, buildkit: true },
 	'buildx build': { buildkit: true },
+	'buildx build --push': { notPodman: true },
 	'buildx build --security-opt': { podman: true, linux: true, selinux: true },
+	'build --cache-from': { notWslc: true },
 	'run --sig-proxy': { notWslc: true },
 	'run -a': { notWslc: true },
 	'run -v': { wslc: true },
@@ -367,7 +370,8 @@ describe('Docker argv snapshot', function () {
 		await removeContainer(params, 'c1');
 		await (await getEvents(params, CLIVariant.Docker, { container: ['c1'], event: ['destroy'] })).exit;
 		await (await getEvents(createParams(cliHost, { cliVariant: CLIVariant.Podman }), CLIVariant.Podman, { event: ['start'] })).exit;
-		await dockerBuildKitVersion(params);
+		await dockerBuildKitVersion(params, CLIVariant.Docker);
+		assert.strictEqual(await dockerBuildKitVersion(params, CLIVariant.Wslc), undefined);
 		await dockerEngineVersion(params, CLIVariant.Docker);
 		await dockerEngineVersion(params, CLIVariant.Wslc);
 		await lookupCLIVariant(toExecParameters(params));
@@ -409,24 +413,25 @@ describe('Docker argv snapshot', function () {
 		};
 	}
 
-	function mergedRunConfig(overrideCommand: boolean) {
+	function mergedRunConfig(overrideCommand: boolean, mounts: (Mount | string)[] = [{ type: 'volume', source: 'cache-volume', target: '/volume' }, 'type=bind,source=/host/data,target=/data']) {
 		return {
 			containerEnv: { LANG: 'C.UTF-8', GREETING: 'hello world' },
 			init: true,
 			privileged: true,
 			capAdd: ['SYS_PTRACE'],
 			securityOpt: ['seccomp=unconfined'],
-			mounts: [{ type: 'volume', source: 'cache-volume', target: '/volume' }, 'type=bind,source=/host/data,target=/data'],
+			mounts,
 			entrypoints: ['/usr/local/share/docker-init.sh'],
 			overrideCommand,
 			remoteUser: 'vscode',
 		} as MergedDevContainerConfig;
 	}
 
-	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none') {
+	async function spawn(cliVariant: CLIVariant, runArgs: string[], overrideCommand: boolean, gpuAvailability: 'detect' | 'none', mounts?: (Mount | string)[], output = nullLog) {
 		const { calls, cliHost } = createHost({ labels: runLabels });
 		const params = createParams(cliHost, { cliVariant, gpuAvailability, additionalMounts: runMounts });
-		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand), 'vsc-project-image', runLabels,
+		params.common.output = output;
+		await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(overrideCommand, mounts), 'vsc-project-image', runLabels,
 			'type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached',
 			'type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig',
 			async () => imageDetails, 'node', { 'devcontainer.metadata': '[{"remoteUser":"vscode"}]' });
@@ -438,6 +443,40 @@ describe('Docker argv snapshot', function () {
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
+	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', [
+		'type=bind,source=/host/a,target=/a,readonly',
+		'type=bind,src=/host/b,dst=/b,ro=true',
+		'type=volume,source=vol,target=/c,readonly=false',
+		'type=bind,Source=/host/d,Target=/d,ReadOnly=TRUE',
+		'type=bind,source=/host/e,target=/e,readonly=false,ro=1',
+		'type=bind,source=/host/f,target=/f,ro,readonly=0',
+		'type=bind,"source=/host/g,h",target=/g,"readonly"',
+		'type=bind,"source=/host/""i""",target=/i',
+		'type=volume,target=/data,readonly',
+	]));
+
+	it('warns when a WSLc read-only mount without a source becomes writable', async () => {
+		const warnings: string[] = [];
+		const output: Log = { ...nullLog, write: (text, level) => level === LogLevel.Warning && warnings.push(text) };
+		const anonymous = 'type=volume,target=/data,readonly';
+		await spawn(CLIVariant.Wslc, [], true, 'none', [anonymous], output);
+		assert.deepStrictEqual(warnings, [`Mounting writable, WSL containers do not support read-only mounts without a source: ${anonymous}`]);
+	});
+
+	it('rejects invalid WSLc mounts', async () => {
+		const invalid = 'type=bind,source=/host/a,target=/a,readonly=tru';
+		await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [invalid]), { description: `Invalid value for readonly: 'tru' in mount: ${invalid}` });
+		for (const malformed of ['type=bind,source=/host/a,target=/a,read"only', 'type=bind,source=/host/a,target=/a,"readonly', 'type=bind,source=/host/a,target=/a,"readonly"x']) {
+			await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [malformed]), { description: `Malformed quotes in mount: ${malformed}` });
+		}
+	});
+
+	it('assumes no GPU when GPU detection fails', async () => {
+		// WSLc only supports json and table formats.
+		const { calls, cliHost } = createHost({ respond: (_cmd, args) => args[0] === 'info' ? { code: 1 } : undefined });
+		assert.strictEqual(await checkDockerSupportForGPU(createParams(cliHost, { cliVariant: CLIVariant.Wslc, gpuAvailability: 'detect' })), false);
+		assert.deepStrictEqual(calls, [['exec', 'docker', 'info', '-f', '{{.Runtimes.nvidia}}']]);
+	});
 
 	function dockerfileConfig(features?: Record<string, {}>): DevContainerFromDockerfileConfig {
 		return {
@@ -470,6 +509,7 @@ describe('Docker argv snapshot', function () {
 	run('build Dockerfile with Feature', () => buildDockerfile({}, dockerfileConfig({ './local-feature': {} })));
 	run('build Dockerfile with Feature and BuildKit', () => buildDockerfile(buildKit, dockerfileConfig({ './local-feature': {} })));
 	run('build Dockerfile with Feature and BuildKit on Podman', () => buildDockerfile({ ...buildKit, cliVariant: CLIVariant.Podman }, dockerfileConfig({ './local-feature': {} })));
+	run('build Dockerfile on WSLc', () => buildDockerfile({ cliVariant: CLIVariant.Wslc, additionalCacheFroms: ['ghcr.io/example/extra-cache'] }));
 
 	function imageConfig(features?: Record<string, {}>): DevContainerFromImageConfig {
 		return { configFilePath: configFilePath(), image: 'mcr.microsoft.com/devcontainers/base:ubuntu', features };
@@ -490,6 +530,13 @@ describe('Docker argv snapshot', function () {
 	run('extend image with BuildKit output', () => extend({ ...buildKit, buildxOutput: 'type=docker' }, imageConfig(), false));
 	run('extend image with Feature', () => extend({}, imageConfig({ './local-feature': {} }), true));
 	run('extend image with Feature and BuildKit', () => extend(buildKit, imageConfig({ './local-feature': {} }), true));
+
+	it('rejects --push with Podman', async () => {
+		const podmanPush = { ...buildKit, cliVariant: CLIVariant.Podman, buildxPush: true };
+		const description = `--push is not supported with Podman, push the image with 'podman push' instead.`;
+		await assert.rejects(buildDockerfile(podmanPush), { description });
+		await assert.rejects(extend(podmanPush, imageConfig(), false), { description });
+	});
 
 	async function updateUID(cliVariant: CLIVariant, imageName: string, isTTY: boolean) {
 		const { calls, cliHost } = createHost();

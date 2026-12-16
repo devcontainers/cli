@@ -187,7 +187,11 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 			buildxOptions.push(['--platform', buildParams.buildxPlatform]);
 		}
 		if (buildParams.buildxPush) {
-			buildxOptions.push(['--push']);
+			const variant = buildParams.cliVariant;
+			if (variant === CLIVariant.Podman) {
+				throw new ContainerError({ description: `--push is not supported with Podman, push the image with 'podman push' instead.`, data: { fileWithError: dockerfilePath } });
+			}
+			buildxOptions.push(optionWhen({ variant, buildKit: buildParams.buildKitVersion }, 'buildx build', ['--push']));
 		} else {
 			if (buildParams.buildxOutput) { 
 				buildxOptions.push(['--output', buildParams.buildxOutput]);
@@ -218,18 +222,14 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 		}
 	} else {
 		const configCacheFrom = config.build?.cacheFrom;
-		if (buildParams.additionalCacheFroms.length || (configCacheFrom && (configCacheFrom === 'string' || configCacheFrom.length))) {
-			await logUMask(buildParams);
-		}
-		buildParams.additionalCacheFroms.forEach(cacheFrom => options.push(['--cache-from', cacheFrom]));
-		if (config.build && config.build.cacheFrom) {
-			if (typeof config.build.cacheFrom === 'string') {
-				options.push(['--cache-from', config.build.cacheFrom]);
+		const cacheFroms = [...buildParams.additionalCacheFroms, ...(typeof configCacheFrom === 'string' ? (configCacheFrom ? [configCacheFrom] : []) : configCacheFrom || [])];
+		if (cacheFroms.length) {
+			const variant = buildParams.cliVariant;
+			if (variant !== CLIVariant.Wslc) {
+				await logUMask(buildParams);
+				cacheFroms.forEach(cacheFrom => options.push(optionWhen({ variant }, 'build', ['--cache-from', cacheFrom])));
 			} else {
-				for (let index = 0; index < config.build.cacheFrom.length; index++) {
-					const cacheFrom = config.build.cacheFrom[index];
-					options.push(['--cache-from', cacheFrom]);
-				}
+				output.write('Ignoring the cache images, WSL containers do not support --cache-from.', LogLevel.Warning);
 			}
 		}
 	}
@@ -346,8 +346,8 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 	const exposedPorts = typeof appPort === 'number' || typeof appPort === 'string' ? [appPort] : appPort || [];
 	const exposed = exposedPorts.map((port): CheckedOption<'run'> => ['-p', typeof port === 'number' ? `127.0.0.1:${port}:${port}` : port]);
 
-	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, workspaceMount) : ['--mount', workspaceMount]] : [];
-	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, additionalMountString) : ['--mount', additionalMountString]] : [];
+	const cwdMount: CheckedOption<'run'>[] = workspaceMount ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, workspaceMount) : ['--mount', workspaceMount]] : [];
+	const additionalMount: CheckedOption<'run'>[] = additionalMountString ? [params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, additionalMountString) : ['--mount', additionalMountString]] : [];
 
 	const envObj = mergedConfig.containerEnv || {};
 	const containerEnv = Object.keys(envObj)
@@ -378,7 +378,7 @@ export async function spawnDevContainer(params: DockerResolverParameters, config
 		...params.additionalMounts,
 	].map((m): CheckedOption<'run'> => {
 		const mountOption = generateMountCommand(m);
-		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, mountOption[1]) : mountOption;
+		return params.cliVariant === CLIVariant.Wslc ? convertMountToVolume({ variant: params.cliVariant }, common.output, mountOption[1]) : mountOption;
 	});
 
 	const customEntrypoints = mergedConfig.entrypoints || [];
@@ -452,21 +452,96 @@ async function getPodmanArgs(params: DockerResolverParameters, config: DevContai
 }
 
 // Convert a --mount string (e.g., "type=bind,source=/a,target=/b,consistency=cached") to -v syntax for wslc.
-function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, mountStr: string): CheckedOption<'run'> {
-	const parts = new Map(mountStr.split(',').map(p => {
-		const eq = p.indexOf('=');
-		return eq === -1 ? [p, ''] : [p.substring(0, eq), p.substring(eq + 1)];
-	}));
-	const source = parts.get('source') || parts.get('src') || '';
-	const target = parts.get('target') || parts.get('dst') || parts.get('destination') || '';
+function convertMountToVolume(wslc: { readonly variant: CLIVariant.Wslc }, output: Log, mountStr: string): CheckedOption<'run'> {
+	// Parse like Docker: keys are case-insensitive and later fields override earlier ones.
+	let source = '';
+	let target = '';
+	let readonly = false;
+	for (const field of splitMountFields(mountStr)) {
+		const eq = field.indexOf('=');
+		const key = (eq === -1 ? field : field.substring(0, eq)).toLowerCase();
+		const value = eq === -1 ? undefined : field.substring(eq + 1);
+		switch (key) {
+			case 'source':
+			case 'src':
+				source = value || '';
+				break;
+			case 'target':
+			case 'dst':
+			case 'destination':
+				target = value || '';
+				break;
+			case 'readonly':
+			case 'ro':
+				readonly = value === undefined || parseGoBool(key, value, mountStr);
+				break;
+		}
+	}
 	if (source && target) {
-		return optionWhen(wslc, 'run', ['-v', `${source}:${target}`]);
+		return optionWhen(wslc, 'run', ['-v', `${source}:${target}${readonly ? ':ro' : ''}`]);
 	}
 	if (target) {
+		if (readonly) {
+			// -v can't make a volume without a source read-only. It is a new volume private to this container, so writable exposes no host or shared data.
+			output.write(`Mounting writable, WSL containers do not support read-only mounts without a source: ${mountStr}`, LogLevel.Warning);
+		}
 		return optionWhen(wslc, 'run', ['-v', target]);
 	}
 	// Fallback: pass as --mount and let the runtime handle it.
 	return ['--mount', mountStr];
+}
+
+// Like Go's encoding/csv, which Docker uses to split --mount values into fields.
+function splitMountFields(mountStr: string) {
+	const malformed = () => new ContainerError({ description: `Malformed quotes in mount: ${mountStr}` });
+	const fields: string[] = [];
+	let i = 0;
+	while (true) {
+		let field = '';
+		if (mountStr[i] === '"') {
+			i++;
+			while (true) {
+				const quote = mountStr.indexOf('"', i);
+				if (quote === -1) {
+					throw malformed();
+				}
+				field += mountStr.substring(i, quote);
+				i = quote + 1;
+				if (mountStr[i] !== '"') {
+					break;
+				}
+				field += '"';
+				i++;
+			}
+			if (i < mountStr.length && mountStr[i] !== ',') {
+				throw malformed();
+			}
+		} else {
+			const comma = mountStr.indexOf(',', i);
+			const end = comma === -1 ? mountStr.length : comma;
+			field = mountStr.substring(i, end);
+			if (field.includes('"')) {
+				throw malformed();
+			}
+			i = end;
+		}
+		fields.push(field);
+		if (i >= mountStr.length) {
+			return fields;
+		}
+		i++;
+	}
+}
+
+// Like Go's strconv.ParseBool, which Docker uses for --mount values.
+function parseGoBool(key: string, value: string, mountStr: string) {
+	if (['1', 't', 'T', 'true', 'TRUE', 'True'].includes(value)) {
+		return true;
+	}
+	if (['0', 'f', 'F', 'false', 'FALSE', 'False'].includes(value)) {
+		return false;
+	}
+	throw new ContainerError({ description: `Invalid value for ${key}: '${value}' in mount: ${mountStr}` });
 }
 
 function getLabels(labels: string[]): CheckedOption<'run'>[] {
