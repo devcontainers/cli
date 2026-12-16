@@ -136,7 +136,7 @@ async function featuresUpgrade({
 			config = await getConfig(configPath, cliHost, workspace, output, configFile);
 		}
 
-		const featuresConfig = await readFeaturesConfig(dockerParams, pkg, config, extensionPath, false, {});
+		const featuresConfig = await readFeaturesConfig(dockerParams, pkg, config, extensionPath, false, {}, { noLockfile: true });
 		if (!featuresConfig) {
 			throw new ContainerError({ description: `Failed to update lockfile` });
 		}

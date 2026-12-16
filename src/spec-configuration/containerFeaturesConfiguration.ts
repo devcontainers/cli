@@ -195,6 +195,7 @@ export interface ContainerFeatureInternalParams {
 	skipFeatureAutoMapping: boolean;
 	platform: NodeJS.Platform;
 	noLockfile?: boolean;
+	readOnlyLockfile?: boolean;
 	frozenLockfile?: boolean;
 	allowedCrossOriginAuthHosts?: string[];
 	ociAuthHardening?: boolean;
@@ -492,7 +493,7 @@ export async function generateFeaturesConfig(params: ContainerFeatureInternalPar
 
 	const ociCacheDir = await prepareOCICache(dstFolder);
 
-	const { lockfile } = params.noLockfile ? { lockfile: undefined } : await readLockfile(config);
+	const { lockfile } = !params.noLockfile && config.configFilePath ? await readLockfile(config) : {};
 
 	const processFeature = async (_userFeature: DevContainerFeature) => {
 		return await processFeatureIdentifier(params, configPath, workspaceRoot, _userFeature, lockfile);
@@ -515,7 +516,7 @@ export async function generateFeaturesConfig(params: ContainerFeatureInternalPar
 	await fetchFeatures(params, featuresConfig, dstFolder, ociCacheDir, lockfile);
 
 	await logFeatureAdvisories(params, featuresConfig);
-	if (!params.noLockfile) {
+	if (!params.noLockfile && !params.readOnlyLockfile) {
 		await writeLockfile(params, config, await generateLockfile(featuresConfig, config, additionalFeatures));
 	}
 	return featuresConfig;
