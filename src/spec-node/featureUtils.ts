@@ -4,7 +4,7 @@ import { DockerCLIParameters } from '../spec-shutdown/dockerUtils';
 import { PackageConfiguration } from '../spec-utils/product';
 import { createFeaturesTempFolder, getCacheFolder } from './utils';
 
-export async function readFeaturesConfig(params: DockerCLIParameters, pkg: PackageConfiguration, config: DevContainerConfig, extensionPath: string, skipFeatureAutoMapping: boolean, additionalFeatures: Record<string, string | boolean | Record<string, string | boolean>>): Promise<FeaturesConfig | undefined> {
+export async function readFeaturesConfig(params: DockerCLIParameters, pkg: PackageConfiguration, config: DevContainerConfig, extensionPath: string, skipFeatureAutoMapping: boolean, additionalFeatures: Record<string, string | boolean | Record<string, string | boolean>>, { noLockfile }: { noLockfile?: boolean } = {}): Promise<FeaturesConfig | undefined> {
 	const { cliHost, output } = params;
 	const { cwd, env, platform } = cliHost;
 	const featuresTmpFolder = await createFeaturesTempFolder({ cliHost, package: pkg });
@@ -17,7 +17,8 @@ export async function readFeaturesConfig(params: DockerCLIParameters, pkg: Packa
 		env,
 		skipFeatureAutoMapping,
 		platform,
-		noLockfile: true,
+		noLockfile,
+		readOnlyLockfile: true,
 		allowedCrossOriginAuthHosts: params.allowedCrossOriginAuthHosts,
 		ociAuthHardening: params.ociAuthHardening,
 		ociAuthDiagnostics: params.ociAuthDiagnostics,
