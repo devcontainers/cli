@@ -6,7 +6,7 @@
 import { CLIHost, runCommand, runCommandNoPty, ExecFunction, ExecParameters, Exec, PtyExecFunction, PtyExec, PtyExecParameters, plainExecAsPtyExec, PlatformInfo } from '../spec-common/commonUtils';
 import { toErrorText } from '../spec-common/errors';
 import * as ptyType from 'node-pty';
-import { Log, makeLog } from '../spec-utils/log';
+import { Log, LogLevel, makeLog } from '../spec-utils/log';
 import { Event } from '../spec-utils/event';
 import { escapeRegExCharacters } from '../spec-utils/strings';
 import { delay } from '../spec-common/async';
@@ -109,7 +109,8 @@ export async function inspectContainers(params: DockerCLIParameters | PartialExe
 export async function inspectImage(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, id: string): Promise<ImageDetails> {
 	const [image] = await inspect<Omit<ImageDetails, 'Config'> & { readonly Config?: ImageDetails['Config'] | null }>(params, 'image', [id]);
 	if (image && !image.Config) {
-		// WSLc's image config is optional.
+		// WSLc's image config is optional, and Docker with the containerd image store has returned a null config (#992).
+		toExecParameters(params).output.write(`The image config of ${id} is missing, continuing without the image's user, environment variables and labels.`, LogLevel.Warning);
 		return { ...image, Config: { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null } };
 	}
 	return image as ImageDetails;

@@ -82,9 +82,9 @@ describe('Container inspect', () => {
 		NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.2' } } },
 	};
 
-	function inspectParams(results: object[]): PartialExecParameters {
+	function inspectParams(results: object[], output = nullLog): PartialExecParameters {
 		return {
-			cmd: 'runtime', env: {}, output: nullLog,
+			cmd: 'runtime', env: {}, output,
 			exec: async () => {
 				const stdout = new PassThrough();
 				const stderr = new PassThrough();
@@ -115,11 +115,16 @@ describe('Container inspect', () => {
 		});
 	});
 
-	it('defaults a missing WSLC image config', async () => {
+	it('defaults a missing image config with a warning', async () => {
+		const warnings: string[] = [];
+		const output = { ...nullLog, write: (text: string, level?: LogLevel) => level === LogLevel.Warning && warnings.push(text) };
 		const image = { Id: 'image', Architecture: 'amd64', Os: 'linux' };
 		const Config = { User: '', Env: null, Labels: null, Entrypoint: null, Cmd: null };
-		assert.deepStrictEqual(await inspectImage(inspectParams([image]), image.Id), { ...image, Config });
-		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config: null }]), image.Id), { ...image, Config });
+		assert.deepStrictEqual(await inspectImage(inspectParams([image], output), image.Id), { ...image, Config });
+		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config: null }], output), image.Id), { ...image, Config });
+		assert.deepStrictEqual(warnings, Array(2).fill(`The image config of ${image.Id} is missing, continuing without the image's user, environment variables and labels.`));
+		assert.deepStrictEqual(await inspectImage(inspectParams([{ ...image, Config }], output), image.Id), { ...image, Config });
+		assert.strictEqual(warnings.length, 2);
 	});
 });
 
