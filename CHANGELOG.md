@@ -7,13 +7,6 @@ Notable changes.
 ### [0.93.0]
 - Publish the TypeScript types of the Docker CLI invocations in `dist/spec-shutdown/dockerCLITypes.d.ts`. They document the current usage and are not a stable API. (https://github.com/devcontainers/cli/pull/1366)
 - Fix WSLc and Podman issues. (https://github.com/devcontainers/cli/pull/1374)
-  - Continue without a GPU when GPU detection fails, e.g. with Podman or WSLc. (https://github.com/microsoft/vscode-remote-release/issues/10908)
-  - Read WSLc's top-level port mappings.
-  - Leave out `--cache-from` with WSLc.
-  - Keep read-only mounts read-only with WSLc.
-  - Skip the Buildx version probe with WSLc. (https://github.com/devcontainers/cli/issues/1371)
-  - Continue with a warning when an image has no config. (https://github.com/devcontainers/cli/issues/992)
-  - Fail before building when `--push` is used with Podman.
 
 ### [0.92.0]
 - Require Node.js 22. (https://github.com/devcontainers/cli/pull/1365)
