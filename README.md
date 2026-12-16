@@ -60,7 +60,7 @@ sh install.sh --uninstall
 
 ### npm install
 
-To install the npm package you will need Python and C/C++ installed to build one of the dependencies (see, e.g., [here](https://github.com/microsoft/vscode/wiki/How-to-Contribute) for instructions).
+To install the npm package, you need Node.js 22.12.0 or later.
 
 ```bash
 npm install -g @devcontainers/cli
