@@ -4,6 +4,10 @@ Notable changes.
 
 ## December 2026
 
+### [0.93.0]
+- Publish the TypeScript types of the Docker CLI invocations in `dist/spec-shutdown/dockerCLITypes.d.ts`. They document the current usage and are not a stable API. (https://github.com/devcontainers/cli/pull/1366)
+- Fix WSLc and Podman issues. (https://github.com/devcontainers/cli/pull/1374)
+
 ### [0.92.0]
 - Require Node.js 22. (https://github.com/devcontainers/cli/pull/1365)
 - Dependency updates. (https://github.com/devcontainers/cli/pull/1365)
