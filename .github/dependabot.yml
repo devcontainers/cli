@@ -23,3 +23,5 @@ updates:
         update-types: ["version-update:semver-major"] # TypeScript 7 has no JS API yet (needed by typescript-eslint, typescript-formatter)
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7 # The internal npm feed (used by the Dev Containers extension's builds) holds new versions in quarantine for 7 days
