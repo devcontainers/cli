@@ -190,7 +190,7 @@ async function runDuplicateTest(args: FeaturesTestCommandInput, feature: string,
 		[{ featureId: feature, featureValue: {} }] // Default option values
 	);
 	const params = await generateDockerParams(workspaceFolder, args);
-	await createContainerFromWorkingDirectory(params, workspaceFolder, args);
+	await createContainerFromWorkingDirectory(params, workspaceFolder, args, scenarioName);
 
 	// Move the entire test directory for the given Feature into the workspaceFolder
 	await cpDirectoryLocal(featureTestFolder, workspaceFolder);
@@ -362,7 +362,7 @@ async function doScenario(pathToTestDir: string, targetFeatureOrGlobal: string, 
 		// Create Container
 		const workspaceFolder = await generateProjectFromScenario(cliHost, collectionFolder, scenarioName, scenarioConfig, targetFeatureOrGlobal);
 		const params = await generateDockerParams(workspaceFolder, args);
-		await createContainerFromWorkingDirectory(params, workspaceFolder, args);
+		await createContainerFromWorkingDirectory(params, workspaceFolder, args, scenarioName);
 
 		// Move the entire test directory for the given Feature into the workspaceFolder
 		await cpDirectoryLocal(pathToTestDir, workspaceFolder);
@@ -408,15 +408,21 @@ const devcontainerTemplate = `
 	}
 }`;
 
-async function createContainerFromWorkingDirectory(params: DockerResolverParameters, workspaceFolder: string, args: FeaturesTestCommandInput): Promise<LaunchResult | undefined> {
+async function createContainerFromWorkingDirectory(params: DockerResolverParameters, workspaceFolder: string, args: FeaturesTestCommandInput, scenarioName?: string): Promise<LaunchResult | undefined> {
 	const { quiet, disposables } = args;
 	log(`workspaceFolder:   ${workspaceFolder}`);
 
 	// 2. Use  'devcontainer-cli up'  to build and start a container
 	log('Building test container...\n', { prefix: '\n⏳', info: true });
-	const launchResult: LaunchResult | undefined = await launchProject(params, workspaceFolder, quiet, disposables);
+	const failureMessage = scenarioName ? `Failed to launch container for scenario '${scenarioName}'` : 'Failed to launch container';
+	let launchResult: LaunchResult | undefined;
+	try {
+		launchResult = await launchProject(params, workspaceFolder, quiet, disposables);
+	} catch (e: any) {
+		fail(`${failureMessage}:\n\n${e?.message ?? 'Unknown error'}`);
+	}
 	if (!launchResult || !launchResult.containerId) {
-		fail('Failed to launch container');
+		fail(failureMessage);
 		return;
 	}
 
@@ -546,7 +552,6 @@ async function generateProjectFromScenario(
 
 async function launchProject(params: DockerResolverParameters, workspaceFolder: string, quiet: boolean, disposables: (() => Promise<unknown> | undefined)[]): Promise<LaunchResult> {
 	const { common } = params;
-	let response = {} as LaunchResult;
 
 	const normalizedWorkspaceFolder = normalizeDevContainerLabelPath(process.platform, workspaceFolder);
 	const idLabels = [`devcontainer.local_folder=${normalizedWorkspaceFolder}`, `devcontainer.is_test_run=true`];
@@ -567,33 +572,15 @@ async function launchProject(params: DockerResolverParameters, workspaceFolder: 
 		dotfiles: {}
 	};
 
+	const progress = quiet ? setInterval(() => process.stdout.write('.'), 500) : undefined;
 	try {
-		if (quiet) {
-			// Launch container but don't await it to reduce output noise
-			let isResolved = false;
-			const p = launch(options, idLabels, disposables);
-			p.then(function (res) {
-				process.stdout.write('\n');
-				response = res;
-				isResolved = true;
-			});
-			while (!isResolved) {
-				// Just so visual progress with dots
-				process.stdout.write('.');
-				await new Promise((resolve) => setTimeout(resolve, 500));
-			}
-		} else {
-			// Stream all the container setup logs.
-			response = await launch(options, idLabels, disposables);
+		const response = await launch(options, idLabels, disposables);
+		return { ...response, disposables };
+	} finally {
+		if (progress) {
+			clearInterval(progress);
+			process.stdout.write('\n');
 		}
-
-		return {
-			...response,
-			disposables,
-		};
-	} catch (e: any) {
-		fail(`Failed to launch container:\n\n${e?.message ?? 'Unknown error'}`);
-		return response; // `fail` exits before we return this.
 	}
 }
 
