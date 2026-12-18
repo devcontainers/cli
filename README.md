@@ -144,6 +144,28 @@ The [example-usage](./example-usage) folder contains some simple shell scripts t
 - Use a dev container as your CI build environment to build an application (even if it is not deployed as a container)
 - Build a container image from a devcontainer.json file that includes [dev container features](https://containers.dev/implementors/features/#devcontainer-json-properties)
 
+## Podman user namespaces on Linux
+
+For an image or Dockerfile, `devcontainer up --docker-path podman` can add `--userns=keep-id` for a non-root remote user. Set `PODMAN_USERNS` in the CLI's environment to choose a different default. An empty environment value leaves the CLI default in place. In `devcontainer.json`, the last `--userns` in `runArgs` takes precedence, even `--userns=`.
+
+When you specify target IDs, join a namespace, create or join a pod (`--pod` or `--pod-id-file`), or use `--uidmap`, `--gidmap`, `--subuidname` or `--subgidname`, the CLI preserves the image account by default. For example, `--userns=keep-id:uid=1000,gid=1000` can map host UID 1005 to `dev` at UID 1000. Changing `dev` to UID 1005 would break that mapping.
+
+Set `"updateRemoteUserUID": true` to request an account update, for example when a pod maps the host IDs unchanged. Plain `keep-id` and `keep-id:size=…` keep the usual UID update behavior. When the CLI runs as root, it skips the update to avoid assigning UID 0 to another account.
+
+When the CLI adds `keep-id`, the application starts as the image's `USER` (UID 0 if unset) unless you set `containerUser` or pass `--user` in `runArgs`. `remoteUser` selects the account for tools and lifecycle commands. If the accounts differ, one may lack write access to the workspace or create files owned by subordinate host IDs. Use the same account or grant shared access where needed.
+
+If the host UID already belongs to another account in the image, map the workspace to the intended account's UID and GID. For example, for `other` at `2000:2100`:
+
+```json
+{
+	"containerUser": "other",
+	"runArgs": ["--userns=keep-id:uid=2000,gid=2100"]
+}
+```
+
+- Rootless [`keep-id`](https://docs.podman.io/en/latest/markdown/podman-run.1.html#userns-mode) can reserve all your subordinate IDs. To leave room for concurrent `--userns=auto` containers, limit the range, for example with `"runArgs": ["--userns=keep-id:size=8192"]`. Choose a size that covers the UIDs and GIDs your image needs.
+- If workspace access depends on a supplementary group, use `"runArgs": ["--group-add=keep-groups"]` with the `crun` runtime on a local Podman host.
+
 ## Docker CLI types
 
 The npm package includes `dist/spec-shutdown/dockerCLITypes.d.ts`, TypeScript types documenting the Docker CLI commands, options and fixed option values the CLI uses and the output it reads. A tool that stands in for the Docker CLI (`--docker-path`) can import them type-only and check at compile time that it handles everything the CLI uses:

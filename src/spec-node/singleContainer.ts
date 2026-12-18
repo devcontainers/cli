@@ -14,6 +14,7 @@ import { LogLevel, Log, makeLog } from '../spec-utils/log';
 import { extendImage, getExtendImageBuildInfo, updateRemoteUserUID } from './containerFeatures';
 import { getDevcontainerMetadata, getImageBuildInfoFromDockerfile, getImageMetadataFromContainer, ImageMetadataEntry, lifecycleCommandOriginMapFromMetadata, mergeConfiguration, MergedDevContainerConfig } from './imageMetadata';
 import { ensureDockerfileHasFinalStageName, generateMountCommand } from './dockerfileUtils';
+import { getPodmanRunOptions } from './podman';
 
 export const hostFolderLabel = 'devcontainer.local_folder'; // used to label containers created from a workspace/folder
 export const configFileLabel = 'devcontainer.config_file';
@@ -39,7 +40,13 @@ export async function openDockerfileDevContainer(params: DockerResolverParameter
 			imageMetadata = res.imageMetadata.config;
 			mergedConfig = mergeConfiguration(config, imageMetadata);
 			const { containerUser } = mergedConfig;
-			const updatedImageName = await updateRemoteUserUID(params, mergedConfig, res.updatedImageName[0], res.imageDetails, findUserArg(config.runArgs) || containerUser);
+			// runArgs follow the -u generated for containerUser.
+			const podman = params.cliVariant === CLIVariant.Podman ? getPodmanRunOptions(config.runArgs, params.dockerEnv) : undefined;
+			const runUser = (podman ? podman.user : findUserArg(config.runArgs)) || containerUser;
+			// Rewriting the account to the host UID can undo an explicit container-side mapping.
+			const updatedImageName = podman?.hasIdMapping && !mergedConfig.updateRemoteUserUID
+				? res.updatedImageName[0]
+				: await updateRemoteUserUID(params, mergedConfig, res.updatedImageName[0], res.imageDetails, runUser);
 			try {
 				await spawnDevContainer(params, config, mergedConfig, updatedImageName, idLabels, workspaceConfig.workspaceMount, workspaceConfig.additionalMountString, res.imageDetails, containerUser, res.labels || {});
 			} finally {
@@ -261,7 +268,8 @@ async function buildAndExtendImage(buildParams: DockerResolverParameters, config
 		throw new ContainerError({ description: 'An error occurred building the image.', originalError: err, data: { fileWithError: dockerfilePath } });
 	}
 
-	const imageDetails = () => inspectDockerImage(buildParams, baseImageNames[0], false);
+	let cachedDetails: Promise<ImageDetails> | undefined;
+	const imageDetails = () => cachedDetails ??= inspectDockerImage(buildParams, baseImageNames[0], false);
 
 	return {
 		updatedImageName: baseImageNames,
@@ -406,7 +414,7 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 			...getLabels(labels),
 			...containerEnv,
 			...containerUserArgs,
-			...await getPodmanArgs(params, config, mergedConfig, imageDetails),
+			...await getPodmanArgs(params, config, mergedConfig, imageDetails, containerUser),
 		],
 		// runArgs can override the options above, the options below override runArgs.
 		userArgs: userArgs(config.runArgs),
@@ -435,15 +443,21 @@ while sleep 1 & wait $!; do :; done`, '-']; // `wait $!` allows for the `trap` t
 	common.output.stop(text, start);
 }
 
-async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>): Promise<CheckedOption<'run'>[]> {
+async function getPodmanArgs(params: DockerResolverParameters, config: DevContainerFromDockerfileConfig | DevContainerFromImageConfig, mergedConfig: MergedDevContainerConfig, imageDetails: () => Promise<ImageDetails>, containerUser = mergedConfig.containerUser): Promise<CheckedOption<'run'>[]> {
 	if (params.cliVariant === CLIVariant.Podman && params.common.cliHost.platform === 'linux') {
 		const podmanOnLinux = { variant: params.cliVariant, platform: params.common.cliHost.platform };
 		const options: CheckedOption<'run'>[] = [optionWhen(podmanOnLinux, 'run', ['--security-opt', 'label=disable'])];
-		const hasIdMapping = (config.runArgs || []).some(arg => /--[ug]idmap(=|$)/.test(arg));
-		if (!hasIdMapping) {
-			const remoteUser = mergedConfig.remoteUser || findUserArg(config.runArgs) || (await imageDetails()).Config.User || 'root';
-			if (remoteUser !== 'root' && remoteUser !== '0') {
+		const { user: runUser, userns, hasIdMapping } = getPodmanRunOptions(config.runArgs, params.dockerEnv);
+		if (userns === undefined && !hasIdMapping) {
+			const remoteUser = mergedConfig.remoteUser || runUser || containerUser || (await imageDetails()).Config.User || 'root';
+			const user = remoteUser.split(':', 1)[0];
+			if (user !== 'root' && !/^[+-]?0+$/.test(user)) {
 				options.push(optionWhen(podmanOnLinux, 'run', ['--userns', 'keep-id']));
+				// Since Podman 6.2, keep-id overrides the image's USER unless --user is explicit.
+				if (!containerUser && runUser === undefined) {
+					// An image without USER defaults to UID 0, even if /etc/passwd has no root entry.
+					options.push(['-u', (await imageDetails()).Config.User || '0']);
+				}
 			}
 		}
 		return options;

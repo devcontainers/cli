@@ -119,6 +119,38 @@
 		["exec","docker","events","--format","json","--filter","event=start"],
 		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","--mount","type=bind,source=/home/user/project,target=/workspaces/project,consistency=cached","--mount","type=bind,source=/home/user/.gitconfig,target=/etc/gitconfig","--mount","type=volume,src=cache-volume,dst=/volume","--mount","type=bind,source=/host/data,target=/data","--mount","type=bind,src=/host/cache,dst=/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--security-opt","label=disable","--uidmap=0:1:1000","--init","--privileged","--cap-add","SYS_PTRACE","--security-opt","seccomp=unconfined","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
 	],
+	"run Podman with explicit --user": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=keep-id","--user","app:staff","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with explicit --userns": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns","keep-id","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with explicit --userns=host": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=host","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with explicit containerUser": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","-u","root","--security-opt","label=disable","--userns=keep-id","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with image user and command": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=keep-id","-u","other:staff","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-","/docker-entrypoint.sh","bash","-l"]
+	],
+	"run Podman with image user only": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=keep-id","-u","2000:2100","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman with root image user and remoteUser from metadata": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=keep-id","-u","root","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
+	"run Podman without image USER": [
+		["exec","docker","events","--format","json","--filter","event=start"],
+		["pty","docker","run","--sig-proxy=false","-a","STDOUT","-a","STDERR","--security-opt","label=disable","--userns=keep-id","-u","0","--entrypoint","/bin/sh","app","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]
+	],
 	"run WSLc": [
 		["exec","docker","ps","-q","--filter","label=devcontainer.local_folder=/home/user/project","--filter","label=devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json"],
 		["pty","docker","run","-p","127.0.0.1:3000:3000","-p","127.0.0.1:4000:4000","-v","/home/user/project:/workspaces/project","-v","/home/user/.gitconfig:/etc/gitconfig","-v","cache-volume:/volume","-v","/host/data:/data","-v","/host/cache:/cache","-l","devcontainer.local_folder=/home/user/project","-l","devcontainer.config_file=/home/user/project/.devcontainer/devcontainer.json","-e","LANG=C.UTF-8","-e","GREETING=hello world","-u","node","--cpus","2","--entrypoint","/bin/sh","-l","devcontainer.metadata=[{\"remoteUser\":\"vscode\"}]","vsc-project-image","-c","echo Container started\ntrap \"exit 0\" 15\n/usr/local/share/docker-init.sh\nexec \"$@\"\nwhile sleep 1 & wait $!; do :; done","-"]

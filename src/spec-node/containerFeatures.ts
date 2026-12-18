@@ -439,7 +439,14 @@ export async function getRemoteUserUIDUpdateDetails(params: DockerResolverParame
 	const details = await imageDetails();
 	const imageUser = details.Config.User || 'root';
 	const remoteUser = mergedConfig.remoteUser || runArgsUser || imageUser;
-	if (remoteUser === 'root' || /^\d+$/.test(remoteUser)) {
+	const singleContainerPodman = params.cliVariant === CLIVariant.Podman && !('dockerComposeFile' in mergedConfig);
+	const user = singleContainerPodman ? remoteUser.split(':', 1)[0] : remoteUser;
+	if (user === 'root' || (singleContainerPodman ? /^[+-]?\d+$/ : /^\d+$/).test(user)) {
+		return null;
+	}
+	// A root caller must never turn the selected image account into another UID 0 account.
+	const newUID = await cliHost.getuid!();
+	if (singleContainerPodman && newUID === 0) {
 		return null;
 	}
 	const folderImageName = getFolderImageName(common);
@@ -447,7 +454,8 @@ export async function getRemoteUserUIDUpdateDetails(params: DockerResolverParame
 
 	return {
 		imageName: fixedImageName,
-		remoteUser,
+		remoteUser: user,
+		newUID,
 		imageUser,
 		platform: [details.Os, details.Architecture, details.Variant].filter(Boolean).join('/')
 	};
@@ -461,7 +469,7 @@ export async function updateRemoteUserUID(params: DockerResolverParameters, merg
 	if (!updateDetails) {
 		return imageName;
 	}
-	const { imageName: fixedImageName, remoteUser, imageUser, platform } = updateDetails;
+	const { imageName: fixedImageName, remoteUser, newUID, imageUser, platform } = updateDetails;
 
 	const dockerfileName = 'updateUID.Dockerfile';
 	const srcDockerfile = path.join(common.extensionPath, 'scripts', dockerfileName);
@@ -483,7 +491,7 @@ export async function updateRemoteUserUID(params: DockerResolverParameters, merg
 	options.push(
 		['--build-arg', `BASE_IMAGE=${params.cliVariant === CLIVariant.Podman && !hasRegistryHostname(imageName) ? 'localhost/' : ''}${imageName}`], // Podman: https://github.com/microsoft/vscode-remote-release/issues/9748
 		['--build-arg', `REMOTE_USER=${remoteUser}`],
-		['--build-arg', `NEW_UID=${await cliHost.getuid!()}`],
+		['--build-arg', `NEW_UID=${newUID}`],
 		['--build-arg', `NEW_GID=${await cliHost.getgid!()}`],
 		['--build-arg', `IMAGE_USER=${imageUser}`],
 	);

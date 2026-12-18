@@ -442,6 +442,30 @@ describe('Docker argv snapshot', function () {
 	run('run Docker with GPU detection and image command', () => spawn(CLIVariant.Docker, [], false, 'detect'));
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
+
+	it('adds keep-id only when Podman has no namespace override and preserves runArgs', async () => {
+		for (const { runArgs, dockerEnv = {}, defaults = [] } of [
+			{ runArgs: ['--network=host', '--env', 'EXAMPLE=--uidmap=0:1:1000'], defaults: ['--userns=keep-id'] },
+			{ runArgs: ['--network=host', '--userns', 'auto'] },
+			{ runArgs: ['--userns=host', '--userns=nomap'] },
+			{ runArgs: ['--userns='] },
+			{ runArgs: ['--pod', 'ns-pod'] },
+			{ runArgs: ['--pod=new:dev'] },
+			{ runArgs: ['--pod='], defaults: ['--userns=keep-id'] },
+			{ runArgs: ['--subgidname=tester'] },
+			{ runArgs: [], dockerEnv: { PODMAN_USERNS: '' }, defaults: ['--userns=keep-id'] },
+			{ runArgs: [], dockerEnv: { PODMAN_USERNS: 'keep-id:uid=2000,gid=2100' } },
+		]) {
+			const expected = ['--security-opt', 'label=disable', ...defaults, ...runArgs];
+			const { calls, cliHost } = createHost({ labels: runLabels });
+			const params = createParams(cliHost, { cliVariant: CLIVariant.Podman, dockerEnv });
+			await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(true), 'ubuntu', runLabels, undefined, undefined, async () => imageDetails, 'node', {});
+			const argv = calls.find(call => call[2] === 'run');
+			assert.ok(argv);
+			assert.deepStrictEqual(argv.slice(argv.indexOf('--security-opt'), argv.indexOf('--init')), expected);
+		}
+	});
+
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
 	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', [
 		'type=bind,source=/host/a,target=/a,readonly',
@@ -470,6 +494,25 @@ describe('Docker argv snapshot', function () {
 			await assert.rejects(spawn(CLIVariant.Wslc, [], true, 'none', [malformed]), { description: `Malformed quotes in mount: ${malformed}` });
 		}
 	});
+
+	async function podmanStartup(imageUser: string, { remoteUser, ...options }: Pick<DevContainerFromImageConfig, 'remoteUser' | 'containerUser' | 'runArgs' | 'overrideCommand'>) {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, { cliVariant: CLIVariant.Podman });
+		const config = { image: 'app', ...options };
+		const mergedConfig = { ...config, remoteUser, entrypoints: ['/usr/local/share/docker-init.sh'] };
+		const details = { ...imageDetails, Config: { ...imageDetails.Config, User: imageUser } };
+		await spawnDevContainer(params, config, mergedConfig, config.image, [], undefined, undefined, async () => details, config.containerUser, {});
+		return calls;
+	}
+
+	run('run Podman with image user and command', () => podmanStartup('other:staff', { remoteUser: 'dev', overrideCommand: false }));
+	run('run Podman with image user only', () => podmanStartup('2000:2100', {}));
+	run('run Podman with root image user and remoteUser from metadata', () => podmanStartup('root', { remoteUser: 'vscode' }));
+	run('run Podman without image USER', () => podmanStartup('', { remoteUser: 'dev' }));
+	run('run Podman with explicit containerUser', () => podmanStartup('other', { remoteUser: 'dev', containerUser: 'root' }));
+	run('run Podman with explicit --user', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--user', 'app:staff'] }));
+	run('run Podman with explicit --userns', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--userns', 'keep-id'] }));
+	run('run Podman with explicit --userns=host', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--userns=host'] }));
 
 	it('assumes no GPU when GPU detection fails', async () => {
 		// WSLc only supports json and table formats.
@@ -547,6 +590,81 @@ describe('Docker argv snapshot', function () {
 
 	run('update UID', () => updateUID(CLIVariant.Docker, 'vsc-project-image', false));
 	run('update UID on Podman with TTY', () => updateUID(CLIVariant.Podman, 'vsc-project-image', true));
+
+	async function checkUserOptions(config: DevContainerFromImageConfig, imageUser: string, expected: { keepId: boolean; updateUser?: string }, { cliVariant = CLIVariant.Podman, uid = 1000, dockerEnv = {} } = {}) {
+		const { calls, cliHost } = createHost({
+			respond: (_cmd, args) => {
+				// Leave the container list empty to stop after 'run', before connecting to the container.
+				if (args[0] === 'ps') {
+					return { stdout: '' };
+				}
+				if (args[0] === 'inspect') {
+					return { stdout: JSON.stringify([{ ...imageDetails, Config: { ...imageDetails.Config, User: imageUser } }]) };
+				}
+				return undefined;
+			},
+		});
+		const params = createParams({ ...cliHost, getuid: async () => uid }, { cliVariant, dockerEnv });
+		const workspaceConfig = { workspaceFolder: undefined, workspaceMount: undefined, additionalMountString: undefined };
+		await assert.rejects(openDockerfileDevContainer(params, substituted({ ...imageConfig(), ...config }), workspaceConfig, [], {}), /Dev container not found/);
+		const run = calls.find(call => call[2] === 'run');
+		const build = calls.find(call => call[2] === 'build');
+		const message = JSON.stringify({ imageUser, ...config });
+		assert.ok(run, message);
+		assert.strictEqual(run.includes('--userns=keep-id'), expected.keepId, message);
+		assert.deepStrictEqual(build?.filter(arg => arg.startsWith('REMOTE_USER=')), expected.updateUser ? [`REMOTE_USER=${expected.updateUser}`] : undefined, message);
+		if (config.containerUser) {
+			assert.ok(sends(run, `run -u ${config.containerUser}`), message);
+		}
+	}
+
+	it('uses the same user for Podman keep-id and UID updates', async () => {
+		await checkUserOptions({}, '', { keepId: false });
+		await checkUserOptions({}, 'dev', { keepId: true, updateUser: 'dev' });
+		await checkUserOptions({ containerUser: 'node' }, 'root', { keepId: true, updateUser: 'node' });
+		await checkUserOptions({ containerUser: 'root' }, 'dev', { keepId: false });
+		await checkUserOptions({ containerUser: 'dev', runArgs: ['-udev', '-u', 'root:users'] }, 'dev', { keepId: false });
+		await checkUserOptions({ remoteUser: 'dev', runArgs: ['--user=root'] }, 'root', { keepId: true, updateUser: 'dev' });
+		for (const remoteUser of ['root', '0', 'root:root', '0:0', '00:00', '+0', '-0']) {
+			await checkUserOptions({ remoteUser, containerUser: 'dev' }, 'dev', { keepId: false });
+		}
+		await checkUserOptions({ containerUser: '0:users' }, 'dev', { keepId: false });
+		await checkUserOptions({}, '0:0', { keepId: false });
+		await checkUserOptions({ containerUser: '1000:0' }, 'root', { keepId: true });
+		await checkUserOptions({ containerUser: 'dev:users' }, 'root', { keepId: true, updateUser: 'dev' });
+		await checkUserOptions({ remoteUser: 'other:other' }, 'root', { keepId: true, updateUser: 'other' });
+		await checkUserOptions({ runArgs: ['--label', '-udev'] }, 'root', { keepId: false });
+		await checkUserOptions({ runArgs: ['--cidfile', '-udev'] }, 'root', { keepId: false });
+		await checkUserOptions({ remoteUser: 'dev', runArgs: ['--cidfile', '--userns=host'] }, 'root', { keepId: true, updateUser: 'dev' });
+	});
+
+	it('uses the last user in Podman runArgs, including attached short options', async () => {
+		for (const args of [['-udev'], ['-u', 'dev'], ['-u=dev'], ['--user', 'dev'], ['--user=dev'], ['-iudev'], ['-iu', 'dev']]) {
+			await checkUserOptions({ containerUser: 'root', runArgs: ['--user=root', ...args] }, 'root', { keepId: true, updateUser: 'dev' });
+		}
+		await checkUserOptions({ runArgs: ['-udev'] }, 'root', { keepId: false }, { cliVariant: CLIVariant.Docker });
+	});
+
+	it('skips Podman UID updates when the caller is root', async () => {
+		await checkUserOptions({ remoteUser: 'dev:other' }, 'root', { keepId: true }, { uid: 0 });
+		await checkUserOptions({ containerUser: 'dev:dev', updateRemoteUserUID: true }, 'root', { keepId: true }, { uid: 0 });
+		await checkUserOptions({}, 'dev', { keepId: true }, { uid: 0 });
+	});
+
+	it('preserves accounts in custom Podman mappings unless a UID update is requested', async () => {
+		const mapped = 'keep-id:uid=1000,gid=1000';
+		const host = { uid: 1005 };
+		for (const runArgs of [['-udev', `--userns=${mapped}`], ['-u', 'dev', '--uidmap=1000:0:1'], ['-udev', '--pod', 'app']]) {
+			await checkUserOptions({ runArgs }, 'root', { keepId: false }, host);
+			await checkUserOptions({ runArgs, updateRemoteUserUID: true }, 'root', { keepId: false, updateUser: 'dev' }, host);
+		}
+		const env = { ...host, dockerEnv: { PODMAN_USERNS: mapped } };
+		await checkUserOptions({ remoteUser: 'dev:dev' }, 'root', { keepId: false }, env);
+		for (const userns of ['keep-id', 'keep-id:size=8192']) {
+			await checkUserOptions({ runArgs: ['--userns', userns] }, 'dev', { keepId: false, updateUser: 'dev' }, env);
+		}
+		await checkUserOptions({ runArgs: ['--userns=container:app'] }, 'dev', { keepId: false, updateUser: 'dev' }, { cliVariant: CLIVariant.Docker });
+	});
 
 	run('pull image', async () => {
 		const { calls, cliHost } = createHost({
