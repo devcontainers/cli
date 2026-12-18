@@ -3,7 +3,8 @@
 ARG BASE_IMAGE=placeholder
 FROM $BASE_IMAGE
 
-USER root
+# The image may have no root entry in /etc/passwd.
+USER 0
 
 ARG REMOTE_USER
 ARG NEW_UID

@@ -437,7 +437,8 @@ export async function getRemoteUserUIDUpdateDetails(params: DockerResolverParame
 		return null;
 	}
 	const details = await imageDetails();
-	const imageUser = details.Config.User || 'root';
+	// An image with no USER defaults to UID 0 even when /etc/passwd has no root entry.
+	const imageUser = details.Config.User || '0';
 	const remoteUser = mergedConfig.remoteUser || runArgsUser || imageUser;
 	if (remoteUser === 'root' || /^\d+$/.test(remoteUser)) {
 		return null;

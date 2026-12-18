@@ -48,6 +48,7 @@ const pkg = require('../../package.json');
 
 		const title = isRoot ? 'should preserve the non-root UID and GID for a root caller' : 'should update UID and GID';
 		it(title, () => checkUser('updateUID', uid, gid));
+		it(`${title} when the image has no root entry or USER`, () => checkUser('updateUIDNoRoot', uid, gid));
 
 		it(isRoot ? 'should preserve foo when the caller is root and the GID exists' : 'should update only UID when GID exists', () => {
 			return checkUser('updateUIDOnly', uid, imageGid, { LOCAL_GID: localGid });
