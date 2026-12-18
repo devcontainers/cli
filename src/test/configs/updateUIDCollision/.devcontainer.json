@@ -1,0 +1,10 @@
+{
+	"build": {
+		"dockerfile": "Dockerfile",
+		"args": {
+			"LOCAL_UID": "${localEnv:LOCAL_UID}",
+			"FOO_UID": "${localEnv:FOO_UID}"
+		}
+	},
+	"remoteUser": "${localEnv:TEST_REMOTE_USER}"
+}
