@@ -1,0 +1,7 @@
+{
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
+	"remoteUser": "foo",
+	"postCreateCommand": "grep -q '^UID_TEST=' /etc/environment"
+}

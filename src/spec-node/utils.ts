@@ -523,7 +523,8 @@ export async function createContainerProperties(params: DockerResolverParameters
 	const containerEnv = envListToObj(containerInfo.Config.Env);
 	const remoteExec = dockerExecFunction(params, containerId, containerUser);
 	const remotePtyExec = await dockerPtyExecFunction(params, containerId, containerUser, common.loadNativeModule, common.allowInheritTTY);
-	const remoteExecAsRoot = dockerExecFunction(params, containerId, 'root');
+	// System setup needs UID 0 even in images without a user named root.
+	const remoteExecAsRoot = dockerExecFunction(params, containerId, '0');
 	return getContainerProperties({
 		params: common,
 		createdAt: containerInfo.Created,
