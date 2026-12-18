@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 import { shellExec } from './testUtils';
 
@@ -22,6 +23,30 @@ describe('Dev Containers CLI using Podman', function () {
 	});
 
 	describe('Command up using Podman', () => {
+
+		it('allows containerUser to create host-owned workspace files in postCreateCommand', async function () {
+			if (process.platform !== 'linux' || process.getuid!() === 0) {
+				this.skip();
+			}
+			const workspace = path.join(__dirname, 'configs', 'podman-container-user');
+			const marker = path.join(workspace, 'postCreateCommand.testMarker');
+			await fs.rm(marker, { force: true });
+			const res = await shellExec(`${cli} up --docker-path podman --workspace-folder "${workspace}" --mount-workspace-git-root=false --remove-existing-container`, {}, false, true);
+			const { outcome, containerId } = JSON.parse(res.stdout);
+			try {
+				assert.strictEqual(outcome, 'success', res.stderr);
+				assert.ok(containerId);
+				assert.strictEqual((await fs.readFile(marker, 'utf8')).trim(), 'node');
+				assert.strictEqual((await fs.stat(marker)).uid, process.getuid!());
+				const pid1 = await shellExec(`podman exec ${containerId} stat -c %U /proc/1`);
+				assert.strictEqual(pid1.stdout.trim(), 'node');
+			} finally {
+				await fs.rm(marker, { force: true });
+				if (containerId) {
+					await shellExec(`podman rm -f ${containerId}`);
+				}
+			}
+		});
 
 		it('should execute successfully with valid config with features', async () => {
 			const res = await shellExec(`${cli} up --docker-path podman --workspace-folder ${__dirname}/configs/image-with-features`);

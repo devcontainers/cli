@@ -439,7 +439,9 @@ export async function getRemoteUserUIDUpdateDetails(params: DockerResolverParame
 	const details = await imageDetails();
 	const imageUser = details.Config.User || 'root';
 	const remoteUser = mergedConfig.remoteUser || runArgsUser || imageUser;
-	if (remoteUser === 'root' || /^\d+$/.test(remoteUser)) {
+	const user = params.cliVariant === CLIVariant.Podman && !('dockerComposeFile' in mergedConfig)
+		? remoteUser.split(':', 1)[0] : remoteUser;
+	if (user === 'root' || /^\d+$/.test(user)) {
 		return null;
 	}
 	const folderImageName = getFolderImageName(common);
@@ -447,7 +449,7 @@ export async function getRemoteUserUIDUpdateDetails(params: DockerResolverParame
 
 	return {
 		imageName: fixedImageName,
-		remoteUser,
+		remoteUser: user,
 		imageUser,
 		platform: [details.Os, details.Architecture, details.Variant].filter(Boolean).join('/')
 	};

@@ -3,10 +3,16 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
-import { getPodmanUserNamespace } from '../spec-node/podman';
+import { getPodmanRunOptions } from '../spec-node/podman';
 
-describe('getPodmanUserNamespace', () => {
+describe('getPodmanRunOptions', () => {
 	const env = { PODMAN_USERNS: 'keep-id:uid=2000,gid=2100' };
+	const getPodmanUserNamespace = (args: string[] | undefined, env: NodeJS.ProcessEnv) => getPodmanRunOptions(args, env).userns;
+
+	it('keeps the effective user separate from mappings and option values', () => {
+		assert.deepStrictEqual(getPodmanRunOptions(['--pod=test', '-udev:users', '--label', '--user=root'], env), { user: 'dev:users', userns: '' });
+		assert.deepStrictEqual(getPodmanRunOptions(['--env', '-uroot', '--', '-uroot'], {}), { user: undefined, userns: undefined });
+	});
 
 	it('uses the last --userns before falling back to PODMAN_USERNS', () => {
 		assert.strictEqual(getPodmanUserNamespace(undefined, {}), undefined);

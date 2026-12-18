@@ -1,0 +1,5 @@
+{
+	"image": "docker.io/library/node:22-alpine",
+	"containerUser": "node",
+	"postCreateCommand": "id -un > postCreateCommand.testMarker"
+}

@@ -14,7 +14,7 @@ import { LogLevel, Log, makeLog } from '../spec-utils/log';
 import { extendImage, getExtendImageBuildInfo, updateRemoteUserUID } from './containerFeatures';
 import { getDevcontainerMetadata, getImageBuildInfoFromDockerfile, getImageMetadataFromContainer, ImageMetadataEntry, lifecycleCommandOriginMapFromMetadata, mergeConfiguration, MergedDevContainerConfig } from './imageMetadata';
 import { ensureDockerfileHasFinalStageName, generateMountCommand } from './dockerfileUtils';
-import { getPodmanUserNamespace } from './podman';
+import { getPodmanRunOptions } from './podman';
 
 export const hostFolderLabel = 'devcontainer.local_folder'; // used to label containers created from a workspace/folder
 export const configFileLabel = 'devcontainer.config_file';
@@ -40,7 +40,9 @@ export async function openDockerfileDevContainer(params: DockerResolverParameter
 			imageMetadata = res.imageMetadata.config;
 			mergedConfig = mergeConfiguration(config, imageMetadata);
 			const { containerUser } = mergedConfig;
-			const updatedImageName = await updateRemoteUserUID(params, mergedConfig, res.updatedImageName[0], res.imageDetails, findUserArg(config.runArgs) || containerUser);
+			// runArgs follow the -u generated for containerUser.
+			const runUser = (params.cliVariant === CLIVariant.Podman ? getPodmanRunOptions(config.runArgs, params.dockerEnv).user : findUserArg(config.runArgs)) || containerUser;
+			const updatedImageName = await updateRemoteUserUID(params, mergedConfig, res.updatedImageName[0], res.imageDetails, runUser);
 			try {
 				await spawnDevContainer(params, config, mergedConfig, updatedImageName, idLabels, workspaceConfig.workspaceMount, workspaceConfig.additionalMountString, res.imageDetails, containerUser, res.labels || {});
 			} finally {
@@ -440,9 +442,11 @@ async function getPodmanArgs(params: DockerResolverParameters, config: DevContai
 	if (params.cliVariant === CLIVariant.Podman && params.common.cliHost.platform === 'linux') {
 		const podmanOnLinux = { variant: params.cliVariant, platform: params.common.cliHost.platform };
 		const options: CheckedOption<'run'>[] = [optionWhen(podmanOnLinux, 'run', ['--security-opt', 'label=disable'])];
-		if (getPodmanUserNamespace(config.runArgs, params.dockerEnv) === undefined) {
-			const remoteUser = mergedConfig.remoteUser || findUserArg(config.runArgs) || (await imageDetails()).Config.User || 'root';
-			if (remoteUser !== 'root' && remoteUser !== '0') {
+		const { user: runUser, userns } = getPodmanRunOptions(config.runArgs, params.dockerEnv);
+		if (userns === undefined) {
+			const remoteUser = mergedConfig.remoteUser || runUser || mergedConfig.containerUser || (await imageDetails()).Config.User || 'root';
+			const user = remoteUser.split(':', 1)[0];
+			if (user !== 'root' && user !== '0') {
 				options.push(optionWhen(podmanOnLinux, 'run', ['--userns', 'keep-id']));
 			}
 		}
