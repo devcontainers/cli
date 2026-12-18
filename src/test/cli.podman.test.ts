@@ -48,28 +48,47 @@ describe('Dev Containers CLI using Podman', function () {
 			}
 		});
 
-		it('starts PID 1 as the image user and runs exec as remoteUser', async function () {
-			// The rootless host user must be distinct from the image's startup user.
-			if (process.platform !== 'linux' || [0, 2000].includes(process.getuid!())) {
-				this.skip();
-			}
-			const workspace = path.join(__dirname, 'configs', 'podman-startup-user');
-			const options = '--docker-path podman --mount-workspace-git-root=false';
-			const file = `exec-user-${process.pid}.testMarker`;
-			const hostFile = path.join(workspace, file);
-			const { containerId } = await devContainerUp(cli, `"${workspace}"`, { extraArgs: `${options} --remove-existing-container` });
-			try {
-				const ready = await shellExec(`podman exec ${containerId} cat /home/other/ready`);
-				assert.match(ready.stdout, /^Uid:\s+2000\s/m);
-				assert.match(ready.stdout, /^Gid:\s+2100\s/m);
+		for (const { title, config, mapped } of [
+			{ title: 'starts PID 1 as the image user and runs exec as remoteUser', config: '.devcontainer.json', mapped: false },
+			{ title: 'preserves an explicit mapping for both PID 1 and exec', config: 'mapped/devcontainer.json', mapped: true },
+		]) {
+			it(title, async function () {
+				// Keep the caller distinct from the image's startup user. Custom keep-id targets require rootless Podman.
+				if (process.platform !== 'linux' || process.getuid!() === 2000 || (mapped && process.getuid!() === 0)) {
+					this.skip();
+				}
+				const uid = process.getuid!();
+				const configFile = path.join(__dirname, 'configs', 'podman-startup-user', config);
+				const options = `--docker-path podman --config "${configFile}" --mount-workspace-git-root=false`;
+				const workspace = await fs.mkdtemp(path.join(__dirname, 'tmp', 'podman-'));
+				let containerId: string | undefined;
+				try {
+					await fs.chmod(workspace, 0o755);
+					const up = await devContainerUp(cli, `"${workspace}"`, { extraArgs: options, logLevel: 'debug' });
+					containerId = up.containerId;
+					const ready = await shellExec(`podman exec ${containerId} cat /home/other/ready`);
+					assert.match(ready.stdout, /^Uid:\s+2000\s/m);
+					assert.match(ready.stdout, /^Gid:\s+2100\s/m);
+					assert.match(ready.stdout, mapped ? /^writable$/m : /^denied$/m);
+					if (mapped) {
+						assert.doesNotMatch(up.stderr, /--build-arg REMOTE_USER=/);
+						const app = await fs.stat(path.join(workspace, 'app'));
+						assert.deepStrictEqual([app.uid, app.gid], [uid, process.getgid!()]);
+					}
 
-				await shellExec(`${cli} exec ${options} --workspace-folder "${workspace}" sh -c 'id -un > ${file}'`);
-				assert.strictEqual((await fs.readFile(hostFile, 'utf8')).trim(), 'dev');
-				assert.strictEqual((await fs.stat(hostFile)).uid, process.getuid!());
-			} finally {
-				await Promise.all([fs.rm(hostFile, { force: true }), shellExec(`podman rm -f -t 0 ${containerId}`)]);
-			}
-		});
+					const tools = await shellExec(`${cli} exec ${options} --workspace-folder "${workspace}" sh -c 'id -un; id -u; if touch tools; then echo writable; else echo denied; fi'`);
+					// For a root caller dev keeps UID 1000 and cannot write the root-owned workspace.
+					const expectedUID = mapped ? 2000 : uid || 1000;
+					assert.deepStrictEqual(tools.stdout.trim().split('\n'), [mapped ? 'other' : 'dev', String(expectedUID), uid ? 'writable' : 'denied']);
+					if (uid) {
+						const file = await fs.stat(path.join(workspace, 'tools'));
+						assert.deepStrictEqual([file.uid, file.gid], [uid, process.getgid!()]);
+					}
+				} finally {
+					await Promise.all([fs.rm(workspace, { recursive: true, force: true }), containerId && shellExec(`podman rm -f -t 0 ${containerId}`)]);
+				}
+			});
+		}
 
 		it('should execute successfully with valid config with features', async () => {
 			const res = await shellExec(`${cli} up --docker-path podman --workspace-folder ${__dirname}/configs/image-with-features`);

@@ -2,6 +2,8 @@
 	"build": {
 		"dockerfile": "Dockerfile"
 	},
-	"remoteUser": "dev",
+	"remoteUser": "dev:dev",
+	"workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/work",
+	"workspaceFolder": "/work",
 	"overrideCommand": false
 }

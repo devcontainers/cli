@@ -1,0 +1,9 @@
+{
+	"build": {
+		"dockerfile": "../Dockerfile"
+	},
+	"runArgs": ["-iuother", "--userns=keep-id:uid=2000,gid=2100"],
+	"workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/work",
+	"workspaceFolder": "/work",
+	"overrideCommand": false
+}
