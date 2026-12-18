@@ -148,7 +148,9 @@ The [example-usage](./example-usage) folder contains some simple shell scripts t
 
 For an image or Dockerfile, `devcontainer up --docker-path podman` can add `--userns=keep-id` for a non-root remote user. Set `PODMAN_USERNS` in the CLI's environment to choose a different default. An empty environment value leaves the CLI default in place. In `devcontainer.json`, the last `--userns` in `runArgs` takes precedence, even `--userns=`.
 
-The CLI also leaves the mapping to Podman when creating or joining a pod (`--pod` or `--pod-id-file`) or using `--uidmap`, `--gidmap`, `--subuidname` or `--subgidname`.
+When you specify target IDs, join a namespace, create or join a pod (`--pod` or `--pod-id-file`), or use `--uidmap`, `--gidmap`, `--subuidname` or `--subgidname`, the CLI preserves the image account by default. For example, `--userns=keep-id:uid=1000,gid=1000` can map host UID 1005 to `dev` at UID 1000. Changing `dev` to UID 1005 would break that mapping.
+
+Set `"updateRemoteUserUID": true` to request an account update anyway. Plain `keep-id` and `keep-id:size=…` keep the usual UID update behavior. When the CLI runs as root, it skips the update to avoid assigning UID 0 to another account.
 
 - Rootless [`keep-id`](https://docs.podman.io/en/latest/markdown/podman-run.1.html#userns-mode) can reserve all your subordinate IDs. To leave room for concurrent `--userns=auto` containers, limit the range, for example with `"runArgs": ["--userns=keep-id:size=8192"]`. Choose a size that covers the UIDs and GIDs your image needs.
 - If workspace access depends on a supplementary group, use `"runArgs": ["--group-add=keep-groups"]` with the `crun` runtime on a local Podman host.

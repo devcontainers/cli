@@ -10,8 +10,8 @@ describe('getPodmanRunOptions', () => {
 	const getPodmanUserNamespace = (args: string[] | undefined, env: NodeJS.ProcessEnv) => getPodmanRunOptions(args, env).userns;
 
 	it('keeps the effective user separate from mappings and option values', () => {
-		assert.deepStrictEqual(getPodmanRunOptions(['--pod=test', '-udev:users', '--label', '--user=root'], env), { user: 'dev:users', userns: '' });
-		assert.deepStrictEqual(getPodmanRunOptions(['--env', '-uroot', '--', '-uroot'], {}), { user: undefined, userns: undefined });
+		assert.deepStrictEqual(getPodmanRunOptions(['--pod=test', '-udev:users', '--label', '--user=root'], {}), { user: 'dev:users', userns: undefined, hasIdMapping: true });
+		assert.deepStrictEqual(getPodmanRunOptions(['--env', '-uroot', '--', '-uroot'], {}), { user: undefined, userns: undefined, hasIdMapping: false });
 	});
 
 	it('uses the last --userns before falling back to PODMAN_USERNS', () => {
@@ -26,8 +26,8 @@ describe('getPodmanRunOptions', () => {
 	it('ignores empty PODMAN_USERNS and --pod values but preserves --userns=', () => {
 		const empty = { PODMAN_USERNS: '' };
 		assert.strictEqual(getPodmanUserNamespace([], empty), undefined);
-		assert.strictEqual(getPodmanUserNamespace(['--pod='], {}), undefined);
-		assert.strictEqual(getPodmanUserNamespace(['--pod=app', '--pod='], {}), undefined);
+		assert.strictEqual(getPodmanRunOptions(['--pod='], {}).hasIdMapping, false);
+		assert.strictEqual(getPodmanRunOptions(['--pod=app', '--pod='], {}).hasIdMapping, false);
 		assert.strictEqual(getPodmanUserNamespace(['--pod', ''], env), env.PODMAN_USERNS);
 		assert.strictEqual(getPodmanUserNamespace(['--userns=', '--pod='], empty), '');
 	});
@@ -41,20 +41,30 @@ describe('getPodmanRunOptions', () => {
 		['--pod-id-file', '/tmp/pod.id'],
 	]) {
 		it(`defers to ${option} in either form`, () => {
-			assert.strictEqual(getPodmanUserNamespace([option, value], {}), '');
-			assert.strictEqual(getPodmanUserNamespace([`${option}=${value}`], env), '');
+			assert.strictEqual(getPodmanRunOptions([option, value], {}).hasIdMapping, true);
+			assert.strictEqual(getPodmanRunOptions([`${option}=${value}`], {}).hasIdMapping, true);
 		});
 	}
 
 	it('defers to a new pod but allows namespace selection with host networking', () => {
-		assert.strictEqual(getPodmanUserNamespace(['--pod=new:dev'], {}), '');
+		assert.strictEqual(getPodmanRunOptions(['--pod=new:dev'], {}).hasIdMapping, true);
 		assert.strictEqual(getPodmanUserNamespace(['--network=host'], {}), undefined);
 		assert.strictEqual(getPodmanUserNamespace(['--network=host', '--userns=host'], {}), 'host');
 	});
 
+	it('distinguishes mapped IDs from a size limit or a plain namespace selection', () => {
+		for (const userns of ['keep-id:uid=1000', 'keep-id:size=8192,gid=1000', 'auto:uidmapping=1000:0:1', 'container:app', 'ns:/run/userns']) {
+			assert.strictEqual(getPodmanRunOptions(['--userns', userns], {}).hasIdMapping, true, userns);
+		}
+		for (const userns of ['keep-id', 'keep-id:size=8192', 'host', '']) {
+			assert.strictEqual(getPodmanRunOptions(['--userns', userns], env).hasIdMapping, false, userns);
+		}
+		assert.strictEqual(getPodmanRunOptions([], env).hasIdMapping, true);
+	});
+
 	it('ignores option values, similar names and arguments after --', () => {
-		assert.strictEqual(getPodmanUserNamespace(['--env', 'EXAMPLE=--uidmap=0:1:1000', '-e', 'X=--gidmap'], {}), undefined);
-		assert.strictEqual(getPodmanUserNamespace(['--env=NAME=--pod=dev', '-l', '--userns=host', '--annotation', '--gidmap=0:1:1000'], {}), undefined);
+		assert.strictEqual(getPodmanRunOptions(['--env', 'EXAMPLE=--uidmap=0:1:1000', '-e', 'X=--gidmap'], {}).hasIdMapping, false);
+		assert.strictEqual(getPodmanRunOptions(['--env=NAME=--pod=dev', '-l', '--userns=host', '--annotation', '--gidmap=0:1:1000'], {}).hasIdMapping, false);
 		assert.strictEqual(getPodmanUserNamespace(['--env=EXAMPLE=--uidmap', '--userns=auto'], {}), 'auto');
 		assert.strictEqual(getPodmanUserNamespace(['--userns-extra=host', '--podman', '--uidmap-file=map', '--', '--userns=auto'], {}), undefined);
 	});

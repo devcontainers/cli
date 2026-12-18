@@ -12,8 +12,8 @@ const stringOptions = new Set([
 ]);
 
 /**
- * Return the last user and --userns value (defaulting to PODMAN_USERNS). An empty namespace also covers
- * mappings from a pod or ID options. Only `undefined` lets the CLI choose a namespace.
+ * Return the last user and --userns value (defaulting to PODMAN_USERNS), and whether
+ * the caller controls the ID mapping independently of the host user's UID and GID.
  */
 export function getPodmanRunOptions(runArgs: readonly string[] | undefined, env: NodeJS.ProcessEnv) {
 	const args = runArgs || [];
@@ -47,5 +47,8 @@ export function getPodmanRunOptions(runArgs: readonly string[] | undefined, env:
 			user = arg.slice(2);
 		}
 	}
-	return { user, userns: hasPod || hasMapping ? '' : userns };
+	// Plain keep-id (including a size limit) still maps the caller to the host IDs.
+	// Joining a namespace or specifying target IDs can map the caller to different IDs.
+	const hasIdMapping = hasPod || hasMapping || /^(container|ns):|[:,][ug]id(mapping)?=/.test(userns || '');
+	return { user, userns, hasIdMapping };
 }
