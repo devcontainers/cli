@@ -14,6 +14,20 @@ describe('getPodmanRunOptions', () => {
 		assert.deepStrictEqual(getPodmanRunOptions(['--env', '-uroot', '--', '-uroot'], {}), { user: undefined, userns: undefined, hasIdMapping: false });
 	});
 
+	it('consumes values that look like flags without skipping flags after booleans', () => {
+		const expected = { user: 'dev', userns: undefined, hasIdMapping: false };
+		assert.deepStrictEqual(getPodmanRunOptions(['-udev', '--cidfile', '--userns=host', '--env-file', '-uroot'], {}), expected);
+		assert.deepStrictEqual(getPodmanRunOptions(['--cidfile=-uroot', '--read-only', '--rm', '--init', '--user', 'dev'], {}), expected);
+		assert.strictEqual(getPodmanUserNamespace(['--privileged', '--userns=host', '--label', '--userns=auto'], {}), 'host');
+	});
+
+	it('stops a short option group at the first flag taking a value', () => {
+		for (const args of [['-iudev'], ['-iu', 'dev'], ['-qtiu=dev'], ['-diP', '-udev']]) {
+			assert.strictEqual(getPodmanRunOptions(['--user=root', ...args], {}).user, 'dev');
+		}
+		assert.deepStrictEqual(getPodmanRunOptions(['-il', '-uroot', '-ieuser=dev', '-w', '--pod=app'], {}), { user: undefined, userns: undefined, hasIdMapping: false });
+	});
+
 	it('uses the last --userns before falling back to PODMAN_USERNS', () => {
 		assert.strictEqual(getPodmanUserNamespace(undefined, {}), undefined);
 		assert.strictEqual(getPodmanUserNamespace(undefined, env), env.PODMAN_USERNS);
@@ -43,6 +57,9 @@ describe('getPodmanRunOptions', () => {
 		it(`defers to ${option} in either form`, () => {
 			assert.strictEqual(getPodmanRunOptions([option, value], {}).hasIdMapping, true);
 			assert.strictEqual(getPodmanRunOptions([`${option}=${value}`], {}).hasIdMapping, true);
+			assert.strictEqual(getPodmanRunOptions([`${option}=`], {}).hasIdMapping, false);
+			// ID maps accumulate, while the last value wins for the other options.
+			assert.strictEqual(getPodmanRunOptions([option, value, `${option}=`], {}).hasIdMapping, option.endsWith('map'));
 		});
 	}
 

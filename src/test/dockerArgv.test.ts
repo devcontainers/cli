@@ -634,10 +634,12 @@ describe('Docker argv snapshot', function () {
 		await checkUserOptions({ containerUser: 'dev:users' }, 'root', { keepId: true, updateUser: 'dev' });
 		await checkUserOptions({ remoteUser: 'other:other' }, 'root', { keepId: true, updateUser: 'other' });
 		await checkUserOptions({ runArgs: ['--label', '-udev'] }, 'root', { keepId: false });
+		await checkUserOptions({ runArgs: ['--cidfile', '-udev'] }, 'root', { keepId: false });
+		await checkUserOptions({ remoteUser: 'dev', runArgs: ['--cidfile', '--userns=host'] }, 'root', { keepId: true, updateUser: 'dev' });
 	});
 
 	it('uses the last user in Podman runArgs, including attached short options', async () => {
-		for (const args of [['-udev'], ['-u', 'dev'], ['-u=dev'], ['--user', 'dev'], ['--user=dev']]) {
+		for (const args of [['-udev'], ['-u', 'dev'], ['-u=dev'], ['--user', 'dev'], ['--user=dev'], ['-iudev'], ['-iu', 'dev']]) {
 			await checkUserOptions({ containerUser: 'root', runArgs: ['--user=root', ...args] }, 'root', { keepId: true, updateUser: 'dev' });
 		}
 		await checkUserOptions({ runArgs: ['-udev'] }, 'root', { keepId: false }, { cliVariant: CLIVariant.Docker });

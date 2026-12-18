@@ -5,10 +5,13 @@
 // Even --pod=new:... creates an infra container that owns the user namespace.
 const namespaceConflicts = new Set(['--uidmap', '--gidmap', '--subuidname', '--subgidname', '--pod', '--pod-id-file']);
 
-// These options can take a separate value that looks like a flag, e.g. --label --userns=host.
-const stringOptions = new Set([
-	'-e', '--env', '--env-file', '--env-merge', '-l', '--label', '--label-file', '--annotation',
-	'--entrypoint', '--health-cmd', '--health-startup-cmd',
+// Podman 6 run options (including inherited flags) that don't consume the next argument.
+// Other long options can take a value that looks like a flag, e.g. --cidfile --userns=host.
+const booleanOptions = new Set([
+	'--detach', '--disable-content-trust', '--env-host', '--help', '--http-proxy', '--init', '--interactive',
+	'--no-healthcheck', '--no-hostname', '--no-hosts', '--oom-kill-disable', '--passwd', '--privileged',
+	'--publish-all', '--quiet', '--read-only', '--read-only-tmpfs', '--replace', '--rm', '--rmi', '--rootfs',
+	'--sig-proxy', '--syslog', '--tls-verify', '--trace', '--transient-store', '--tty', '--unsetenv-all',
 ]);
 
 /**
@@ -19,36 +22,44 @@ export function getPodmanRunOptions(runArgs: readonly string[] | undefined, env:
 	const args = runArgs || [];
 	// Podman ignores an empty environment default, but honors an explicit --userns=.
 	let userns = env.PODMAN_USERNS || undefined;
-	let hasPod = false;
 	let user: string | undefined;
-	let hasMapping = false;
+	const mappings = new Set<string>();
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 		if (arg === '--') {
 			break;
 		}
-		if (stringOptions.has(arg)) {
-			i++;
+		if (!arg.startsWith('--')) {
+			// Short booleans can precede a single value-taking option, e.g. -iudev or -iu dev.
+			const short = /^-[diPqt]*([acehlmpuvw])/.exec(arg);
+			if (short) {
+				const value = arg === short[0] ? args[++i] ?? '' : arg.slice(short[0].length).replace(/^=/, '');
+				if (short[1] === 'u') {
+					user = value;
+				}
+			}
 			continue;
 		}
 		const [option] = arg.split('=', 1);
-		if (option === '--userns' || option === '--user' || option === '-u' || namespaceConflicts.has(option)) {
-			const value = arg === option ? args[++i] ?? '' : arg.slice(option.length + 1);
-			if (option === '--userns') {
-				userns = value;
-			} else if (option === '--pod') {
-				hasPod = !!value;
-			} else if (option === '--user' || option === '-u') {
-				user = value;
-			} else {
-				hasMapping = true;
+		if (booleanOptions.has(option)) {
+			continue;
+		}
+		const value = arg === option ? args[++i] ?? '' : arg.slice(option.length + 1);
+		if (option === '--userns') {
+			userns = value;
+		} else if (option === '--user') {
+			user = value;
+		} else if (namespaceConflicts.has(option)) {
+			if (value) {
+				mappings.add(option);
+			} else if (option !== '--uidmap' && option !== '--gidmap') {
+				// Only the two repeatable options accumulate ranges instead of replacing them.
+				mappings.delete(option);
 			}
-		} else if (arg.startsWith('-u')) {
-			user = arg.slice(2);
 		}
 	}
 	// Plain keep-id (including a size limit) still maps the caller to the host IDs.
 	// Joining a namespace or specifying target IDs can map the caller to different IDs.
-	const hasIdMapping = hasPod || hasMapping || /^(container|ns):|[:,][ug]id(mapping)?=/.test(userns || '');
+	const hasIdMapping = mappings.size > 0 || /^(container|ns):|[:,][ug]id(mapping)?=/.test(userns || '');
 	return { user, userns, hasIdMapping };
 }
