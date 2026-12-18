@@ -495,6 +495,25 @@ describe('Docker argv snapshot', function () {
 		}
 	});
 
+	async function podmanStartup(imageUser: string, { remoteUser, ...options }: Pick<DevContainerFromImageConfig, 'remoteUser' | 'containerUser' | 'runArgs' | 'overrideCommand'>) {
+		const { calls, cliHost } = createHost();
+		const params = createParams(cliHost, { cliVariant: CLIVariant.Podman });
+		const config = { image: 'app', ...options };
+		const mergedConfig = { ...config, remoteUser, entrypoints: ['/usr/local/share/docker-init.sh'] };
+		const details = { ...imageDetails, Config: { ...imageDetails.Config, User: imageUser } };
+		await spawnDevContainer(params, config, mergedConfig, config.image, [], undefined, undefined, async () => details, config.containerUser, {});
+		return calls;
+	}
+
+	run('run Podman with image user and command', () => podmanStartup('other:staff', { remoteUser: 'dev', overrideCommand: false }));
+	run('run Podman with image user only', () => podmanStartup('2000:2100', {}));
+	run('run Podman with root image user and remoteUser from metadata', () => podmanStartup('root', { remoteUser: 'vscode' }));
+	run('run Podman without image USER', () => podmanStartup('', { remoteUser: 'dev' }));
+	run('run Podman with explicit containerUser', () => podmanStartup('other', { remoteUser: 'dev', containerUser: 'root' }));
+	run('run Podman with explicit --user', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--user', 'app:staff'] }));
+	run('run Podman with explicit --userns', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--userns', 'keep-id'] }));
+	run('run Podman with explicit --userns=host', () => podmanStartup('other', { remoteUser: 'dev', runArgs: ['--userns=host'] }));
+
 	it('assumes no GPU when GPU detection fails', async () => {
 		// WSLc only supports json and table formats.
 		const { calls, cliHost } = createHost({ respond: (_cmd, args) => args[0] === 'info' ? { code: 1 } : undefined });

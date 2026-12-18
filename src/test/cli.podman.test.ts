@@ -6,7 +6,7 @@
 import * as assert from 'assert';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { shellExec } from './testUtils';
+import { devContainerUp, shellExec } from './testUtils';
 
 const pkg = require('../../package.json');
 
@@ -45,6 +45,29 @@ describe('Dev Containers CLI using Podman', function () {
 				if (containerId) {
 					await shellExec(`podman rm -f ${containerId}`);
 				}
+			}
+		});
+
+		it('starts PID 1 as the image user and runs exec as remoteUser', async function () {
+			// The rootless host user must be distinct from the image's startup user.
+			if (process.platform !== 'linux' || [0, 2000].includes(process.getuid!())) {
+				this.skip();
+			}
+			const workspace = path.join(__dirname, 'configs', 'podman-startup-user');
+			const options = '--docker-path podman --mount-workspace-git-root=false';
+			const file = `exec-user-${process.pid}.testMarker`;
+			const hostFile = path.join(workspace, file);
+			const { containerId } = await devContainerUp(cli, `"${workspace}"`, { extraArgs: `${options} --remove-existing-container` });
+			try {
+				const ready = await shellExec(`podman exec ${containerId} cat /home/other/ready`);
+				assert.match(ready.stdout, /^Uid:\s+2000\s/m);
+				assert.match(ready.stdout, /^Gid:\s+2100\s/m);
+
+				await shellExec(`${cli} exec ${options} --workspace-folder "${workspace}" sh -c 'id -un > ${file}'`);
+				assert.strictEqual((await fs.readFile(hostFile, 'utf8')).trim(), 'dev');
+				assert.strictEqual((await fs.stat(hostFile)).uid, process.getuid!());
+			} finally {
+				await Promise.all([fs.rm(hostFile, { force: true }), shellExec(`podman rm -f -t 0 ${containerId}`)]);
 			}
 		});
 
