@@ -442,6 +442,30 @@ describe('Docker argv snapshot', function () {
 	run('run Docker with GPU detection and image command', () => spawn(CLIVariant.Docker, [], false, 'detect'));
 	run('run Podman', () => spawn(CLIVariant.Podman, ['--cpus', '2'], true, 'none'));
 	run('run Podman with ID mapping', () => spawn(CLIVariant.Podman, ['--uidmap=0:1:1000'], true, 'none'));
+
+	it('adds keep-id only when Podman has no namespace override and preserves runArgs', async () => {
+		for (const { runArgs, dockerEnv = {}, defaults = [] } of [
+			{ runArgs: ['--network=host', '--env', 'EXAMPLE=--uidmap=0:1:1000'], defaults: ['--userns=keep-id'] },
+			{ runArgs: ['--network=host', '--userns', 'auto'] },
+			{ runArgs: ['--userns=host', '--userns=nomap'] },
+			{ runArgs: ['--userns='] },
+			{ runArgs: ['--pod', 'ns-pod'] },
+			{ runArgs: ['--pod=new:dev'] },
+			{ runArgs: ['--pod='], defaults: ['--userns=keep-id'] },
+			{ runArgs: ['--subgidname=tester'] },
+			{ runArgs: [], dockerEnv: { PODMAN_USERNS: '' }, defaults: ['--userns=keep-id'] },
+			{ runArgs: [], dockerEnv: { PODMAN_USERNS: 'keep-id:uid=2000,gid=2100' } },
+		]) {
+			const expected = ['--security-opt', 'label=disable', ...defaults, ...runArgs];
+			const { calls, cliHost } = createHost({ labels: runLabels });
+			const params = createParams(cliHost, { cliVariant: CLIVariant.Podman, dockerEnv });
+			await spawnDevContainer(params, runConfig(runArgs), mergedRunConfig(true), 'ubuntu', runLabels, undefined, undefined, async () => imageDetails, 'node', {});
+			const argv = calls.find(call => call[2] === 'run');
+			assert.ok(argv);
+			assert.deepStrictEqual(argv.slice(argv.indexOf('--security-opt'), argv.indexOf('--init')), expected);
+		}
+	});
+
 	run('run WSLc', () => spawn(CLIVariant.Wslc, ['--cpus', '2'], true, 'none'));
 	run('run WSLc with read-only mounts', () => spawn(CLIVariant.Wslc, [], true, 'none', [
 		'type=bind,source=/host/a,target=/a,readonly',

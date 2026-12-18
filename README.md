@@ -144,6 +144,15 @@ The [example-usage](./example-usage) folder contains some simple shell scripts t
 - Use a dev container as your CI build environment to build an application (even if it is not deployed as a container)
 - Build a container image from a devcontainer.json file that includes [dev container features](https://containers.dev/implementors/features/#devcontainer-json-properties)
 
+## Podman user namespaces on Linux
+
+For an image or Dockerfile, `devcontainer up --docker-path podman` can add `--userns=keep-id` for a non-root remote user. Set `PODMAN_USERNS` in the CLI's environment to choose a different default. An empty environment value leaves the CLI default in place. In `devcontainer.json`, the last `--userns` in `runArgs` takes precedence, even `--userns=`.
+
+The CLI also leaves the mapping to Podman when creating or joining a pod (`--pod` or `--pod-id-file`) or using `--uidmap`, `--gidmap`, `--subuidname` or `--subgidname`.
+
+- Rootless [`keep-id`](https://docs.podman.io/en/latest/markdown/podman-run.1.html#userns-mode) can reserve all your subordinate IDs. To leave room for concurrent `--userns=auto` containers, limit the range, for example with `"runArgs": ["--userns=keep-id:size=8192"]`. Choose a size that covers the UIDs and GIDs your image needs.
+- If workspace access depends on a supplementary group, use `"runArgs": ["--group-add=keep-groups"]` with the `crun` runtime on a local Podman host.
+
 ## Docker CLI types
 
 The npm package includes `dist/spec-shutdown/dockerCLITypes.d.ts`, TypeScript types documenting the Docker CLI commands, options and fixed option values the CLI uses and the output it reads. A tool that stands in for the Docker CLI (`--docker-path`) can import them type-only and check at compile time that it handles everything the CLI uses:
