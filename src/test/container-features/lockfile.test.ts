@@ -200,6 +200,25 @@ describe('Lockfile', function () {
 		assert.ok(lockfile.features['ghcr.io/codspace/versioning/foo:2'].version === '2.11.1');
 	});
 
+	it('upgrade command with --feature keeps Features whose id starts with the same text', async () => {
+		const workspaceFolder = path.join(__dirname, 'configs/lockfile-upgrade-feature-shared-prefix');
+		const configPath = path.join(workspaceFolder, '.devcontainer.json');
+		await cpLocal(path.join(workspaceFolder, 'input.devcontainer.json'), configPath);
+
+		const res = await shellExec(`${cli} upgrade --dry-run --workspace-folder ${workspaceFolder} --feature ghcr.io/devcontainers/features/git --target-version 1`);
+
+		const actual = await readLocalFile(configPath);
+		const expected = await readLocalFile(path.join(workspaceFolder, 'expected.devcontainer.json'));
+		assert.equal(actual.toString(), expected.toString());
+
+		const lockfile = JSON.parse(res.stdout);
+		assert.deepEqual(Object.keys(lockfile.features), [
+			'ghcr.io/devcontainers/features/git-lfs:1',
+			'ghcr.io/devcontainers/features/git:1',
+			'ghcr.io/devcontainers/features/github-cli:1',
+		]);
+	});
+
 	it('OCI feature integrity', async () => {
 		const workspaceFolder = path.join(__dirname, 'configs/lockfile-oci-integrity');
 

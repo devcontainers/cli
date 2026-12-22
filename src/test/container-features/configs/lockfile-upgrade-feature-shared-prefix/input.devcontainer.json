@@ -1,0 +1,8 @@
+{
+	"image": "mcr.microsoft.com/devcontainers/base",
+	"features": {
+		"ghcr.io/devcontainers/features/git": {},
+		"ghcr.io/devcontainers/features/git-lfs:1": {},
+		"ghcr.io/devcontainers/features/github-cli:1": {}
+	}
+}
