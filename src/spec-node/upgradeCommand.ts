@@ -203,8 +203,7 @@ async function updateFeatureVersionInConfig(params: { output: Log }, config: Dev
 }
 
 function upgradeFeatureKeyInConfig(configText: string, current: string, updated: string) {
-	const featureIdRegex = new RegExp(current, 'g');
-	return configText.replace(featureIdRegex, updated);
+	return configText.replaceAll(JSON.stringify(current), JSON.stringify(updated));
 }
 
 async function getConfig(configPath: URI | undefined, cliHost: CLIHost, workspace: Workspace, output: Log, configFile: URI | undefined): Promise<DevContainerConfig> {
