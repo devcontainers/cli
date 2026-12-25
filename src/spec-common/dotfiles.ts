@@ -20,13 +20,15 @@ const installCommands = [
 ];
 
 export async function installDotfiles(params: ResolverParameters, properties: ContainerProperties, dockerEnvP: Promise<Record<string, string>>, secretsP: Promise<Record<string, string>>) {
-	let { repository, installCommand, targetPath } = params.dotfilesConfiguration;
+	let { repository, installCommand, targetPath: targetPathValue } = params.dotfilesConfiguration;
 	if (!repository) {
 		return;
 	}
 	if (repository.indexOf(':') === -1 && !/^\.{0,2}\//.test(repository)) {
 		repository = `https://github.com/${repository}.git`;
 	}
+	const repositoryShell = quoteValue(repository);
+	const targetPath = quotePath(targetPathValue);
 	const shellServer = properties.shellServer;
 	const markerFile = getDotfilesMarkerFile(properties);
 	const dockerEnvAndSecrets = { ...await dockerEnvP, ...await secretsP };
@@ -43,8 +45,8 @@ export async function installDotfiles(params: ResolverParameters, properties: Co
 			await shellServer.exec(`# Clone & install dotfiles via '${installCommand}'
 ${createFileCommand(markerFile)} || (echo dotfiles marker found && exit 1) || exit 0
 command -v git >/dev/null 2>&1 || (echo git not found && exit 1) || exit 0
-[ -e ${targetPath} ] || ${allEnv}git clone --depth 1 ${repository} ${targetPath} || exit $?
-echo Setting current directory to '${targetPath}'
+[ -e ${targetPath} ] || ${allEnv}git clone --depth 1 ${repositoryShell} ${targetPath} || exit $?
+echo Setting current directory to ${targetPath}
 cd ${targetPath}
 
 if [ -f "./${installCommand}" ]
@@ -74,7 +76,7 @@ fi
 			await shellServer.exec(`# Clone & install dotfiles
 ${createFileCommand(markerFile)} || (echo dotfiles marker found && exit 1) || exit 0
 command -v git >/dev/null 2>&1 || (echo git not found && exit 1) || exit 0
-[ -e ${targetPath} ] || ${allEnv}git clone --depth 1 ${repository} ${targetPath} || exit $?
+[ -e ${targetPath} ] || ${allEnv}git clone --depth 1 ${repositoryShell} ${targetPath} || exit $?
 echo Setting current directory to ${targetPath}
 cd ${targetPath}
 for f in ${installCommands.join(' ')}
@@ -98,11 +100,11 @@ then
 else
 	if [ ! -x "$installCommand" ]
 	then
-	   echo Setting '${targetPath}'/"$installCommand" as executable
+	   echo Setting ${targetPath}/"$installCommand" as executable
 	   chmod +x "$installCommand"
 	fi
 
-	echo Executing command '${targetPath}'/"$installCommand"...\n
+	echo Executing command ${targetPath}/"$installCommand"...\n
 	${allEnv}./"$installCommand"
 fi
 `, { logOutput: 'continuous', logLevel: LogLevel.Info });
@@ -123,6 +125,20 @@ fi
 
 function quoteValue(value: string | undefined) {
 	return `'${(value || '').replace(/'+/g, '\'"$&"\'')}'`;
+}
+
+export function quotePath(value: string) {
+	if (value === '~') {
+		return '"${HOME}"';
+	}
+	if (value.startsWith('~/')) {
+		return `"\${HOME}/${escapeDoubleQuoted(value.slice(2))}"`;
+	}
+	return quoteValue(value);
+}
+
+function escapeDoubleQuoted(value: string) {
+	return value.replace(/[\\"$`]/g, '\\$&');
 }
 
 function getDotfilesMarkerFile(properties: ContainerProperties) {
