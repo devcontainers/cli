@@ -22,6 +22,55 @@ export const output = makeLog(createPlainLog(text => process.stdout.write(text),
 describe('Docker utils', function () {
 	this.timeout(20 * 1000);
 
+	it('keeps container environment values out of docker exec argv', async () => {
+		let execParams: ExecParameters | undefined;
+		const exec: ExecFunction = async params => {
+			execParams = params;
+			return {
+				stdin: new PassThrough(),
+				stdout: new PassThrough(),
+				stderr: new PassThrough(),
+				exit: Promise.resolve({ code: 0, signal: null }),
+				terminate: async () => { },
+			};
+		};
+		const params: PartialExecParameters = {
+			exec,
+			cmd: 'docker',
+			env: {
+				HOST_VALUE: 'host-value',
+				SHARED_VALUE: 'host-value',
+				DOCKER_HOST: 'host-docker-host',
+				PATH: '/host/path',
+			},
+			output: nullLog,
+		};
+
+		await (await dockerExecFunction(params, 'container', undefined)({
+			cmd: 'sh',
+			args: ['-c', 'printf %s "$CONTAINER_VALUE"'],
+			env: {
+				CONTAINER_VALUE: 'DUMMY_CONTAINER_VALUE',
+				SHARED_VALUE: 'container-value',
+				DOCKER_HOST: 'container-docker-host',
+				PATH: '/container/path',
+			},
+			output: nullLog,
+		})).exit;
+
+		assert.deepStrictEqual(execParams?.args, [
+			'exec', '-i', '-e', 'CONTAINER_VALUE', '-e', 'SHARED_VALUE', '-e', 'DOCKER_HOST', '-e', 'PATH', 'container', 'sh', '-c', 'printf %s "$CONTAINER_VALUE"'
+		]);
+		assert.ok(!execParams?.args?.some(arg => arg.includes('DUMMY_CONTAINER_VALUE') || arg.includes('container-docker-host') || arg.includes('/container/path')));
+		assert.deepStrictEqual(execParams?.env, {
+			HOST_VALUE: 'host-value',
+			SHARED_VALUE: 'container-value',
+			DOCKER_HOST: 'host-docker-host',
+			PATH: '/host/path',
+			CONTAINER_VALUE: 'DUMMY_CONTAINER_VALUE',
+		});
+	});
+
 	it('inspect image in docker.io', async () => {
 		const imageName = 'docker.io/library/ubuntu:latest';
 		const config = await inspectImageInRegistry(output, { arch: 'amd64', os: 'linux' }, imageName);

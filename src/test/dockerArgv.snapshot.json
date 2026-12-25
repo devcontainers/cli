@@ -67,10 +67,10 @@
 		["exec","docker","--context","remote","rm","-f","c1"]
 	],
 	"exec": [
-		["exec","docker","exec","-i","-u","vscode","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
+		["exec","docker","exec","-i","-u","vscode","-e","A","-e","B","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
 		["exec","docker","exec","-i","c1","id"],
-		["pty","docker","exec","-i","-t","-u","root","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
-		["exec","docker","exec","-i","-u","root","-e","A=a b","-e","B=","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""]
+		["pty","docker","exec","-i","-t","-u","root","-e","A","-e","B","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""],
+		["exec","docker","exec","-i","-u","root","-e","A","-e","B","-w","/workspaces/project","c1","sh","-c","echo \"$A\"",""]
 	],
 	"extend image": [
 		["exec","docker","inspect","--type","image","mcr.microsoft.com/devcontainers/base:ubuntu"],
@@ -134,7 +134,7 @@
 		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],
 		["exec","docker","inspect","--type","container","c1"],
 		["exec","docker","inspect","--type","container","c1"],
-		["exec","docker","exec","-i","-u","root","-e","VSCODE_REMOTE_CONTAINERS_SESSION=session","c1","/bin/sh"]
+		["exec","docker","exec","-i","-u","root","-e","VSCODE_REMOTE_CONTAINERS_SESSION","c1","/bin/sh"]
 	],
 	"stop container with disallowed Feature": [
 		["exec","docker","ps","-q","-a","--filter","label=devcontainer.local_folder=/home/user/project"],

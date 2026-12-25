@@ -401,7 +401,9 @@ export function dockerExecFunction(params: DockerCLIParameters | PartialExecPara
 		return exec({
 			cmd,
 			args: (args || []).concat(execArgs),
-			env,
+			// Docker resolves `-e NAME` from the environment of the Docker CLI process.
+			// Keep values out of argv so they cannot be exposed through the host process table.
+			env: dockerExecEnvironment(env, execParams.env),
 			stdio: execParams.stdio,
 			output: replacingDockerExecLog(execParams.output, cmd, (args || []).concat(argsPrefix)),
 		});
@@ -421,7 +423,9 @@ export async function dockerPtyExecFunction(params: PartialPtyExecParameters | D
 		return ptyExec({
 			cmd,
 			args: (args || []).concat(execArgs),
-			env,
+			// Docker resolves `-e NAME` from the environment of the Docker CLI process.
+			// Keep values out of argv so they cannot be exposed through the host process table.
+			env: dockerExecEnvironment(env, execParams.env),
 			output: replacingDockerExecLog(execParams.output, cmd, (args || []).concat(argsPrefix)),
 		});
 	};
@@ -457,7 +461,7 @@ function toDockerExecArgs(containerName: string, user: string | undefined, param
 	}
 	if (env) {
 		Object.keys(env)
-			.forEach(key => options.push(['-e', `${key}=${env[key]}`]));
+			.forEach(key => options.push(['-e', key]));
 	}
 	if (cwd) {
 		options.push(['-w', cwd]);
@@ -466,6 +470,31 @@ function toDockerExecArgs(containerName: string, user: string | undefined, param
 	// Up to the container name.
 	const argsPrefix = execArgs.slice(0, execArgs.length - 1 - (args?.length || 0));
 	return { argsPrefix, args: execArgs };
+}
+
+// These variables configure the Docker CLI itself. Letting a container environment
+// override them would redirect the host command or change how it locates its files.
+const dockerCLIEnvironmentVariables = new Set([
+	'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
+	'TMPDIR', 'TEMP', 'TMP', 'BUILDKIT_HOST', 'DOCKER_HOST', 'DOCKER_CONTEXT',
+	'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'DOCKER_API_VERSION',
+	'DOCKER_DEFAULT_PLATFORM', 'DOCKER_CONTENT_TRUST', 'DOCKER_CONTENT_TRUST_SERVER',
+	'DOCKER_CUSTOM_HEADERS', 'DOCKER_CLI_EXPERIMENTAL', 'DOCKER_HIDE_LEGACY_COMMANDS',
+	'DOCKER_SCAN_SUGGEST', 'DOCKER_CLI_HINTS'
+]);
+
+function isDockerCLIEnvironmentVariable(key: string) {
+	return dockerCLIEnvironmentVariables.has(key.toUpperCase());
+}
+
+function dockerExecEnvironment(hostEnv: NodeJS.ProcessEnv, containerEnv?: NodeJS.ProcessEnv) {
+	const env = { ...hostEnv };
+	for (const [key, value] of Object.entries(containerEnv || {})) {
+		if (!isDockerCLIEnvironmentVariable(key)) {
+			env[key] = value;
+		}
+	}
+	return env;
 }
 
 export function toExecParameters(params: DockerCLIParameters | PartialExecParameters | DockerResolverParameters, compose?: DockerComposeCLI): PartialExecParameters {
